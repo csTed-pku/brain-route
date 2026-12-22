@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>每日脑力路线</title>
+<meta name="claude:search" content="手机优先的大脑训练应用：二十一款自适应难度的脑力游戏，覆盖记忆、专注、速度、推理、空间、计划、创造、语言、数感、逻辑十个维度。每天生成个性化训练计划和越级挑战，有经验值等级、称号、连续打卡与冻结卡、几十枚成就勋章、脑力值曲线、能力雷达和训练日历。类似认知训练、脑力训练 App 的每日挑战。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="theme-color" content="#2747f5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="脑力路线">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=Outfit:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+ <!-- 今日 -->
+ <section class="scr" id="s-home">
+  <div class="hero">
+   <div class="hrow">
+    <div><p class="hi" id="hi">你好</p><p class="rank" id="rank">Lv 1 · 迷雾</p></div>
+    <button class="ib" id="btn-set" aria-label="设置"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm8.2 4.6.1-1.1-.1-1.1 2-1.6-2-3.4-2.4 1a8 8 0 0 0-1.9-1.1L15.5 2h-4l-.4 2.7a8 8 0 0 0-1.9 1.1l-2.4-1-2 3.4 2 1.6-.1 1.1.1 1.1-2 1.6 2 3.4 2.4-1c.6.5 1.2.8 1.9 1.1l.4 2.7h4l.4-2.7c.7-.3 1.3-.6 1.9-1.1l2.4 1 2-3.4-2-1.6Z"/></svg></button>
+   </div>
+   <div class="flower" id="flower"></div>
+   <div class="xp"><div class="xpb"><i id="xpbar"></i></div><p id="xptx">0 / 100 XP</p></div>
+   <div class="kpis">
+    <div><b id="k-streak">0</b><span>连续天数</span></div>
+    <div><b id="k-freeze">0</b><span>冻结卡</span></div>
+    <div><b id="k-week">0</b><span>本周分钟</span></div>
+   </div>
+  </div>
+  <div class="pad">
+   <div class="card plan" id="plan"></div>
+   <div class="card plan" id="chal"></div>
+   <div class="card"><h3>本周打卡</h3><div class="week" id="week"></div></div>
+   <div class="card"><h3>快要解锁</h3><div id="near"></div></div>
+   <div class="card habit"><h3>今日思考习惯</h3><p id="habit"></p></div>
+  </div>
+ </section>
+
+ <!-- 训练馆 -->
+ <section class="scr" id="s-gym" hidden>
+  <header class="top"><h1>训练馆</h1><p>二十一款游戏、十种能力，难度会跟着你的表现自动升降。</p></header>
+  <div class="pad" id="gym"></div>
+ </section>
+
+ <!-- 成长 -->
+ <section class="scr" id="s-grow" hidden>
+  <header class="top"><h1>成长档案</h1><p id="grow-sub">每一局都记在这里。</p></header>
+  <div class="pad">
+   <div class="card"><h3>脑力值走势 · 近 30 天</h3><div id="bpi-chart" class="chart"></div></div>
+   <div class="card"><h3>十维能力</h3><div id="radar"></div></div>
+   <div class="card"><h3>本周报告</h3><div id="report"></div></div>
+   <div class="card"><h3>训练日历 · 近 20 周</h3><div id="heat"></div></div>
+   <div class="card"><h3>累计</h3><div class="tot" id="tot"></div></div>
+   <div class="card"><h3>点子档案</h3><div id="ideas"></div></div>
+  </div>
+ </section>
+
+ <!-- 成就 -->
+ <section class="scr" id="s-ach" hidden>
+  <header class="top"><h1>成就</h1><p id="ach-sub">0 / 0 已解锁</p></header>
+  <div class="pad"><div class="medals" id="medals"></div></div>
+ </section>
+
+ <nav class="tabs" id="tabs">
+  <button data-s="home" class="on"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3.5 2"/></svg>今日</button>
+  <button data-s="gym"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>训练馆</button>
+  <button data-s="grow"><svg viewBox="0 0 24 24"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg>成长</button>
+  <button data-s="ach"><svg viewBox="0 0 24 24"><path d="M12 14a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm-3.5-1L7 21l5-2.5L17 21l-1.5-8"/></svg>成就</button>
+ </nav>
+</div>
+
+<!-- 底部弹层 -->
+<div class="sheet-bg" id="sheet-bg" hidden></div>
+<div class="sheet" id="sheet" hidden></div>
+
+<!-- 游戏层 -->
+<div class="ov" id="ov" hidden>
+ <div class="ovtop">
+  <button class="ib" id="ov-x" aria-label="退出"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  <div class="ovname" id="ov-name"></div>
+  <div class="ovhud" id="ov-hud"></div>
+ </div>
+ <div class="ovbody" id="ov-body"></div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+<canvas id="fx" aria-hidden="true"></canvas>
+
+<script src="games.js"></script>
+<script src="games2.js"></script>
+<script src="core.js"></script>
+</body>
+</html>
