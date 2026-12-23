@@ -23,8 +23,8 @@ const day=k=>S.days[k]||(S.days[k]={k,plan:null,r:[]});
 
 let CDB=null,cloud='local';
 const col=()=>CDB.col;
-async function pushDay(k){if(!CDB)return;try{const d=S.days[k];await CDB.col.doc('d'+k.replace(/-/g,'')).set({k:d.k,plan:d.plan||null,r:d.r,ch:d.ch||null})}catch(e){}}
-async function pushSet(){if(!CDB)return;try{await CDB.col.doc('settings').set({type:'settings',set:S.set})}catch(e){}}
+async function pushDay(k){cloudPush(k);if(!CDB)return;try{const d=S.days[k];await CDB.col.doc('d'+k.replace(/-/g,'')).set({k:d.k,plan:d.plan||null,r:d.r,ch:d.ch||null})}catch(e){}}
+async function pushSet(){cloudPush('settings');if(!CDB)return;try{await CDB.col.doc('settings').set({type:'settings',set:S.set})}catch(e){}}
 function mergeDoc(x){
  if(!x)return false;
  if(x.type==='settings'&&x.set){S.set=Object.assign(S.set,x.set);return false}
@@ -57,6 +57,44 @@ async function initCloud(){
   },()=>{clearTimeout(timer);cloud='local';renderSync()});
  }catch(e){cloud='local';renderSync()}
 }
+
+/* ========== 云端同步（Supabase，同步码方式） ========== */
+const CF=window.BR_CLOUD||{};
+const cloudOK=()=>!!(CF.url&&CF.key&&S.sync&&S.sync.code);
+const normCode=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const fmtCode=c=>(normCode(c).match(/.{1,4}/g)||[]).join('-');
+function newCode(){const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',b=new Uint8Array(24);crypto.getRandomValues(b);return[...b].map(x=>A[x%32]).join('')}
+let syncSt='';
+async function rpc(fn,body){const r=await fetch(CF.url.replace(/\/$/,'')+'/rest/v1/rpc/'+fn,{method:'POST',headers:{apikey:CF.key,Authorization:'Bearer '+CF.key,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error('HTTP '+r.status);const t=await r.text();return t?JSON.parse(t):null}
+const pushQ=new Set();let pushT=null;
+function cloudPush(k){if(!cloudOK())return;pushQ.add(k);clearTimeout(pushT);pushT=setTimeout(flushPush,600)}
+async function flushPush(){const ks=[...pushQ];pushQ.clear();
+ for(const k of ks){try{const d=S.days[k];await rpc('brain_push',{p_code:S.sync.code,p_k:k,p_data:k==='settings'?{set:S.set}:{k,plan:d.plan||null,r:d.r,ch:d.ch||null}});S.sync.last=Date.now();syncSt='ok'}catch(e){syncSt='err';pushQ.add(k)}}
+ saveLocal();renderSync()}
+let pulling=null,lastPull=0;
+function cloudPull(force){if(!cloudOK())return Promise.resolve();if(pulling)return pulling;if(!force&&Date.now()-lastPull<30000)return Promise.resolve();
+ pulling=(async()=>{syncSt='busy';renderSync();
+  try{const rows=await rpc('brain_pull',{p_code:S.sync.code})||[];const remote={};
+   rows.forEach(row=>{if(row.k==='settings'){if(row.data&&row.data.set)S.set=Object.assign(S.set,row.data.set);return}remote[row.k]=((row.data&&row.data.r)||[]).length;mergeDoc(Object.assign({},row.data,{k:row.k}))});
+   Object.keys(S.days).forEach(k=>{const d=S.days[k];if(d.r.length&&(remote[k]==null||remote[k]<d.r.length))pushQ.add(k)});
+   if(!rows.some(r=>r.k==='settings'))pushQ.add('settings');
+   lastPull=Date.now();S.sync.last=lastPull;syncSt='ok';markSeenSilently();saveLocal();renderAll();if(pushQ.size)await flushPush()}
+  catch(e){syncSt='err';renderSync()}finally{pulling=null}})();
+ return pulling}
+function cloudStatus(){if(!S.sync)return'未开启：记录只在这台设备上';if(syncSt==='busy')return'正在同步…';if(syncSt==='err')return'这次没连上，联网后会自动重试';
+ return S.sync.last?'已同步 · '+new Date(S.sync.last).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'已开启'}
+function renderCloudBox(){const box=$('cs');if(!box)return;
+ if(S.sync){box.innerHTML=`<p class="mut" style="margin:6px 0 0;font-size:14px">这是你的同步码。在另一台手机或电脑上打开网站，选“我有同步码”并输入它，记录就会合并过去。请存进备忘录，别发给别人。</p><div class="code" id="cs-code"></div><div class="duo2"><button class="big ghost" id="cs-copy">复制同步码</button><button class="big ghost" id="cs-now">立即同步</button></div><button class="big ghost" id="cs-off" style="margin-top:8px">在这台设备上关闭同步</button>`;
+  $('cs-code').textContent=fmtCode(S.sync.code);
+  $('cs-copy').onclick=async()=>{try{await navigator.clipboard.writeText(fmtCode(S.sync.code));toast('已复制同步码')}catch(e){toast('请长按同步码手动复制')}};
+  $('cs-now').onclick=()=>cloudPull(true).then(()=>toast(syncSt==='ok'?'同步完成':'同步失败，检查一下网络'));
+  let arm=0;$('cs-off').onclick=()=>{if(Date.now()-arm>3000){arm=Date.now();toast('再点一次确认关闭；本机记录会保留，云端数据不删');return}S.sync=null;syncSt='';saveLocal();renderCloudBox();renderSync();toast('已在本机关闭同步')}}
+ else{box.innerHTML=`<p class="mut" style="margin:6px 0 0;font-size:14px">开启后，记录会保存到云端，换手机、清理浏览器都不会丢。不需要邮箱和密码，靠一串同步码识别你。</p><button class="big" id="cs-new" style="margin-top:10px">开启云同步</button><button class="big ghost" id="cs-have" style="margin-top:8px">我有同步码</button><div id="cs-in"></div>`;
+  $('cs-new').onclick=()=>{S.sync={code:newCode()};saveLocal();renderCloudBox();cloudPull(true).then(()=>toast(syncSt==='ok'?'云同步已开启':'同步码已生成，联网后会自动上传'))};
+  $('cs-have').onclick=()=>{$('cs-in').innerHTML='<input id="cs-inp" class="codein" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" aria-label="同步码"><button class="big" id="cs-go">连接</button>';
+   $('cs-go').onclick=()=>{const c=normCode($('cs-inp').value);if(c.length!==24){toast('同步码应该是 24 位字母和数字');return}S.sync={code:c};saveLocal();renderCloudBox();cloudPull(true).then(()=>toast(syncSt==='ok'?'已连接，记录已合并':'暂时没连上，联网后会自动重试'))}}}
+ renderSync()}
+
 let SAMPLE=null;
 if(window.claude&&window.claude.use){window.claude.use('sample').then(s=>{SAMPLE=s}).catch(()=>{})}
 
@@ -196,7 +234,8 @@ const doneToday=id=>(S.days[today()]?.r||[]).some(r=>r.g===id);
 /* ========== 渲染 ========== */
 const HABITS=['问 AI 之前，先用 1 分钟写下你自己的答案，再去对照差异。','今天读一篇长文，不看摘要，读完用三句话复述。','开会时手写笔记，不录音转文字，强迫自己边听边提炼。','做一个小决定时，列出至少三个选项和各自代价，再选。','今天找一件事，坚持 25 分钟不碰手机也不问 AI。','睡前回想今天学到的一件事，讲给自己听一遍。','走路时不戴耳机，让大脑自由联想 10 分钟。','遇到不会的问题，先猜一个答案并写下理由，再去查。','今天用心算代替计算器至少三次。','把今天最重要的工作写成一句话，不超过 20 个字。','和一个人讨论一个观点，试着先完整复述对方的说法。','运动 20 分钟以上，有氧运动对注意力的帮助比任何游戏都直接。','今晚提前 30 分钟上床，睡眠不足是脑雾最常见的原因。','读完一段 AI 生成的内容后，找出其中至少一处你不同意的地方。'];
 
-function renderSync(){const el=$('sync-st');if(el)el.textContent=cloud==='cloud'?'已同步到你的 Claude 账号，换手机或电脑都能接着练':cloud==='loading'?'正在连接云端…':'目前只保存在这台设备的浏览器里'}
+function renderSync(){const z=$('cs-st');if(z)z.textContent=cloudStatus();const tip=$('cloud-tip');if(tip)tip.hidden=!(CF.url&&!S.sync);
+ const el=$('sync-st');if(el)el.textContent=cloudOK()?'已开启云同步，换手机也能接着练':cloud==='cloud'?'已同步到你的 Claude 账号，换手机或电脑都能接着练':cloud==='loading'?'正在连接云端…':'目前只保存在这台设备的浏览器里'}
 
 function flower(D){
  const n=DKEYS.length;let petals='',labels='';
@@ -312,10 +351,11 @@ function settingsSheet(){
   <div class="set-row"><p>震动反馈<small>仅部分安卓手机支持</small></p>${seg('buzz',[[true,'开'],[false,'关']])}</div>
   <div class="set-row"><p>每日训练量<small>从明天的计划开始生效</small></p>${seg('size',[[5,'标准 5 项'],[3,'轻量 3 项']])}</div>
   <div class="set-row"><p>数据保存<small id="sync-st"></small></p></div>
+  ${CF.url?'<div class="set-row" style="border:0;padding-bottom:0"><p>云端同步<small id="cs-st"></small></p></div><div id="cs"></div>':''}
   <div class="set-row"><p>存档备份<small>换手机或清理浏览器前，先导出存档码保存好</small></p><div class="seg"><button id="ex-btn">导出</button><button id="im-btn">导入</button></div></div><div class="io" id="io"></div>
   <div class="sci" style="margin-top:16px">关于效果：研究显示脑力训练的进步主要体现在练过的任务上，它能让大脑每天“开机”，但不能替代睡眠、运动和不依赖 AI 的深度思考。脑雾长期不缓解，请去医院检查。</div>
   <button class="big alt" id="sh-close">完成</button>`);
- renderSync();
+ renderSync();renderCloudBox();
  $('sheet').querySelectorAll('.seg').forEach(s=>s.onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=s.dataset.k;let v=b.dataset.v;v=v==='true'?true:v==='false'?false:+v;S.set[k]=v;saveLocal();pushSet();s.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))});
  $('sh-close').onclick=closeSheet;
  $('ex-btn').onclick=()=>{let code='';try{code=btoa(unescape(encodeURIComponent(JSON.stringify({v:1,days:S.days,set:S.set}))))}catch(e){}
@@ -432,8 +472,11 @@ $('sheet-bg').onclick=closeSheet;
 let exitArm=0;
 $('ov-x').onclick=()=>{if(!RUN||RUN.phase==='intro'||RUN.phase==='res'){closeOv();return}
  if(Date.now()-exitArm<2500){closeOv();return}exitArm=Date.now();toast('再点一次退出，本局不保存')};
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')renderAll()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){renderAll();cloudPull()}});
+addEventListener('online',()=>cloudPull(true));
+if($('cloud-tip'))$('cloud-tip').querySelector('button').onclick=settingsSheet;
 
 renderAll();
 initCloud();
+cloudPull(true);
 })();

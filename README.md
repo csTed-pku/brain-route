@@ -8,3 +8,7 @@
 - 纯静态页面，成绩保存在浏览器本地，可导出 / 导入存档
 
 在线地址：https://csted-pku.github.io/brain-route/
+
+## 云端同步
+
+在设置里点“开启云同步”会生成一串 24 位同步码；在另一台设备上选“我有同步码”输入它，两边记录自动合并。数据存在 Supabase（建表脚本见 `supabase.sql`，配置见 `config.js`，里面只有公开的 anon key）。库里只存同步码的 SHA-256 摘要，网页只能通过 `brain_pull` / `brain_push` 两个函数读写。
