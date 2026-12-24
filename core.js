@@ -1,5 +1,7 @@
 (function(){
 const {G,ICON,DOM}=window.BRG;
+const W=window.BRW,WM=W.MODES,WDK=Object.keys(W.DIMS);
+const hidden=id=>(S.set.hide||[]).includes(id);
 const GM=Object.fromEntries(G.map(g=>[g.id,g]));
 const DKEYS=Object.keys(DOM);
 const $=id=>document.getElementById(id);
@@ -23,7 +25,7 @@ const day=k=>S.days[k]||(S.days[k]={k,plan:null,r:[]});
 
 let CDB=null,cloud='local';
 const col=()=>CDB.col;
-async function pushDay(k){cloudPush(k);if(!CDB)return;try{const d=S.days[k];await CDB.col.doc('d'+k.replace(/-/g,'')).set({k:d.k,plan:d.plan||null,r:d.r,ch:d.ch||null})}catch(e){}}
+async function pushDay(k){cloudPush(k);if(!CDB)return;try{const d=S.days[k];await CDB.col.doc('d'+k.replace(/-/g,'')).set({k:d.k,plan:d.plan||null,r:d.r,ch:d.ch||null,w:d.w||[],wp:d.wp||null})}catch(e){}}
 async function pushSet(){cloudPush('settings');if(!CDB)return;try{await CDB.col.doc('settings').set({type:'settings',set:S.set})}catch(e){}}
 function mergeDoc(x){
  if(!x)return false;
@@ -34,6 +36,9 @@ function mergeDoc(x){
  d.r.sort((a,b)=>a.t-b.t);
  if(!d.ch&&x.ch)d.ch=x.ch;
  if(!d.plan&&x.plan)d.plan=x.plan;else if(d.plan&&!x.plan)localOnly=true;
+ if(x.w&&x.w.length){d.w=d.w||[];x.w.forEach(w=>{const i=d.w.findIndex(y=>y.id===w.id);if(i<0)d.w.push(w);else if(w.fu&&!d.w[i].fu)d.w[i]=w});d.w.sort((a,b)=>a.t-b.t)}
+ if((d.w||[]).some(w=>!(x.w||[]).some(y=>y.id===w.id)))localOnly=true;
+ if(!d.wp&&x.wp)d.wp=x.wp;
  return localOnly;
 }
 async function initCloud(){
@@ -52,7 +57,7 @@ async function initCloud(){
    const remote=new Set();const dirty=[];
    snap.docs.forEach(doc=>{const x=doc.data();if(x&&x.k)remote.add(x.k);if(mergeDoc(x))dirty.push(x.k)});
    if(!fromCache){cloud='cloud';
-    if(first){first=false;Object.keys(S.days).forEach(k=>{if(!remote.has(k)&&S.days[k].r.length)dirty.push(k)});[...new Set(dirty)].forEach(pushDay);if(!snap.docs.some(d=>d.data()?.type==='settings'))pushSet()}}
+    if(first){first=false;Object.keys(S.days).forEach(k=>{if(!remote.has(k)&&(S.days[k].r.length||(S.days[k].w||[]).length))dirty.push(k)});[...new Set(dirty)].forEach(pushDay);if(!snap.docs.some(d=>d.data()?.type==='settings'))pushSet()}}
    markSeenSilently();saveLocal();renderAll();
   },()=>{clearTimeout(timer);cloud='local';renderSync()});
  }catch(e){cloud='local';renderSync()}
@@ -69,14 +74,14 @@ async function rpc(fn,body){const r=await fetch(CF.url.replace(/\/$/,'')+'/rest/
 const pushQ=new Set();let pushT=null;
 function cloudPush(k){if(!cloudOK())return;pushQ.add(k);clearTimeout(pushT);pushT=setTimeout(flushPush,600)}
 async function flushPush(){const ks=[...pushQ];pushQ.clear();
- for(const k of ks){try{const d=S.days[k];await rpc('brain_push',{p_code:S.sync.code,p_k:k,p_data:k==='settings'?{set:S.set}:{k,plan:d.plan||null,r:d.r,ch:d.ch||null}});S.sync.last=Date.now();syncSt='ok'}catch(e){syncSt='err';pushQ.add(k)}}
+ for(const k of ks){try{const d=S.days[k];await rpc('brain_push',{p_code:S.sync.code,p_k:k,p_data:k==='settings'?{set:S.set}:{k,plan:d.plan||null,r:d.r,ch:d.ch||null,w:d.w||[],wp:d.wp||null}});S.sync.last=Date.now();syncSt='ok'}catch(e){syncSt='err';pushQ.add(k)}}
  saveLocal();renderSync()}
 let pulling=null,lastPull=0;
 function cloudPull(force){if(!cloudOK())return Promise.resolve();if(pulling)return pulling;if(!force&&Date.now()-lastPull<30000)return Promise.resolve();
  pulling=(async()=>{syncSt='busy';renderSync();
   try{const rows=await rpc('brain_pull',{p_code:S.sync.code})||[];const remote={};
-   rows.forEach(row=>{if(row.k==='settings'){if(row.data&&row.data.set)S.set=Object.assign(S.set,row.data.set);return}remote[row.k]=((row.data&&row.data.r)||[]).length;mergeDoc(Object.assign({},row.data,{k:row.k}))});
-   Object.keys(S.days).forEach(k=>{const d=S.days[k];if(d.r.length&&(remote[k]==null||remote[k]<d.r.length))pushQ.add(k)});
+   rows.forEach(row=>{if(row.k==='settings'){if(row.data&&row.data.set)S.set=Object.assign(S.set,row.data.set);return}remote[row.k]=((row.data&&row.data.r)||[]).length+((row.data&&row.data.w)||[]).length;mergeDoc(Object.assign({},row.data,{k:row.k}))});
+   Object.keys(S.days).forEach(k=>{const d=S.days[k],n=d.r.length+(d.w||[]).length;if(n&&(remote[k]==null||remote[k]<n))pushQ.add(k)});
    if(!rows.some(r=>r.k==='settings'))pushQ.add('settings');
    lastPull=Date.now();S.sync.last=lastPull;syncSt='ok';markSeenSilently();saveLocal();renderAll();if(pushQ.size)await flushPush()}
   catch(e){syncSt='err';renderSync()}finally{pulling=null}})();
@@ -102,6 +107,10 @@ if(window.claude&&window.claude.use){window.claude.use('sample').then(s=>{SAMPLE
 const allR=(until)=>Object.values(S.days).flatMap(d=>d.r||[]).filter(r=>until==null||r.t<=until).sort((a,b)=>a.t-b.t);
 const rating=r=>{const g=GM[r.g];if(!g)return 0;return g.max>1?((r.lv-1)/(g.max-1))*75+r.p*.25:r.p};
 const xpOf=r=>10+Math.round(r.p*.3)+r.lv*2+(r.ch&&r.p>=60?40:0);
+const xpW=w=>15+Math.round(w.sc*.4)+(w.fu?10:0);
+const allW=()=>Object.values(S.days).flatMap(d=>d.w||[]).sort((a,b)=>a.t-b.t);
+function tdims(ws){const o={};WDK.forEach(k=>{const v=ws.filter(w=>w.dims&&w.dims[k]!=null).slice(-5).map(w=>w.dims[k]*10);o[k]=v.length?v.reduce((a,b)=>a+b,0)/v.length:0});return o}
+const mOf=x=>(x.d||0)/60;
 function lvOf(id,rs){for(let i=rs.length-1;i>=0;i--)if(rs[i].g===id)return rs[i].nl||rs[i].lv||1;return 1}
 function gameRating(id,rs){const x=rs.filter(r=>r.g===id).slice(-3);return x.length?x.reduce((a,r)=>a+rating(r),0)/x.length:null}
 function domains(rs){const o={};DKEYS.forEach(k=>{const v=G.filter(g=>g.dom===k).map(g=>gameRating(g.id,rs)).filter(v=>v!=null);o[k]=v.length?v.reduce((a,b)=>a+b,0)/v.length:0});return o}
@@ -126,7 +135,7 @@ const titleOf=L=>TITLES.filter(t=>L>=t[0]).pop()[1];
 
 function derive(){
  const rs=allR(),st=streak(),dm=domains(rs);
- const xp=rs.reduce((a,r)=>a+xpOf(r),0)+st.bonus;const lv=levelOf(xp);
+ const ws=allW(),xp=rs.reduce((a,r)=>a+xpOf(r),0)+ws.reduce((a,w)=>a+xpW(w),0)+st.bonus;const lv=levelOf(xp);
  const maxLv={},bestP={},plays={};G.forEach(g=>{maxLv[g.id]=0;bestP[g.id]=0;plays[g.id]=0});
  let perfect=0,ideaT=0,ideaMax=0,full=0,early=false,late=false,ai=0,mins=0,fal=0,chWin=0,chN=0;
  rs.forEach(r=>{if(!(r.g in maxLv))return;maxLv[r.g]=Math.max(maxLv[r.g],r.lv);bestP[r.g]=Math.max(bestP[r.g],r.p);plays[r.g]++;mins+=(r.d||0)/60;
@@ -136,7 +145,9 @@ function derive(){
   if(r.p>=100)full++;const h=new Date(r.t).getHours();if(h<7&&h>=4)early=true;if(h>=23||h<3)late=true});
  const allTen=Object.values(S.days).some(d=>new Set(d.r.map(r=>r.g)).size>=10);
  const played=G.filter(g=>plays[g.id]).length;
- return{rs,st,dm,bpi:bpiOf(dm),xp,lv,maxLv,bestP,plays,perfect,ideaT,ideaMax,full,early,late,ai,mins,allTen,played,fal,chWin,chN,minDom:Math.min(...DKEYS.map(k=>dm[k]))};
+ const wModes=new Set(ws.map(w=>w.m)),wDays=[...new Set(ws.map(w=>ymd(new Date(w.t))))].sort();let wRun=0,wBest=0,prev=null;wDays.forEach(k=>{wRun=prev&&addD(prev,1)===k?wRun+1:1;wBest=Math.max(wBest,wRun);prev=k});
+ const wTop=ws.reduce((a,w)=>Math.max(a,w.sc),0),wDeb=ws.filter(w=>w.m==='debate'&&w.sc>=80).length,wFu=ws.filter(w=>w.fu).length,wMin=ws.reduce((a,w)=>a+mOf(w),0);mins+=wMin;
+ return{rs,st,dm,bpi:bpiOf(dm),xp,lv,maxLv,bestP,plays,perfect,ideaT,ideaMax,full,early,late,ai,mins,allTen,played,fal,chWin,chN,minDom:Math.min(...DKEYS.map(k=>dm[k])),ws,td:tdims(ws),wModes:wModes.size,wBest,wTop,wDeb,wFu,wDays:wDays.length};
 }
 
 /* 成就 */
@@ -199,6 +210,18 @@ const ACH=[
   ['sh6','过目不忘','购物清单达到 Lv 6','单',D=>[D.maxLv.shop,6]],
   ['sw8','切换自如','上下切换达到 Lv 8','切',D=>[D.maxLv.switch,8]],
   ['sb8','译码机器','符号译码达到 Lv 8','码',D=>[D.maxLv.symbol,8]]]],
+ ['思考','#d9480f',[
+  ['w1','开动脑筋','完成第一道思考工坊题','思',D=>[D.ws.length,1]],
+  ['w10','十次深想','思考工坊累计 10 题','10',D=>[D.ws.length,10]],
+  ['w50','思考者','思考工坊累计 50 题','50',D=>[D.ws.length,50]],
+  ['w200','思想家','思考工坊累计 200 题','200',D=>[D.ws.length,200]],
+  ['wall','十八般武艺','思考工坊十种题型都做过','全',D=>[D.wModes,10]],
+  ['w85','惊艳','思考题拿到 85 分以上','85',D=>[D.wTop,85]],
+  ['w95','教练服了','思考题拿到 95 分以上','95',D=>[D.wTop,95]],
+  ['wdb','辩才','AI 辩论拿到 80 分以上 3 次','辩',D=>[D.wDeb,3]],
+  ['wfu','追根究底','回答追问 20 次','追',D=>[D.wFu,20]],
+  ['ws7','一周深想','连续 7 天都做思考题','7',D=>[D.wBest,7]],
+  ['wd30','三十天思考','累计 30 天做过思考题','30',D=>[D.wDays,30]]]],
  ['特别','#ff4fa3',[
   ['full','满分','任意一局表现 100','100',D=>[D.full,1]],
   ['ten','全能日','一天之内玩 10 款不同的游戏','10',D=>[D.allTen?1:0,1]],
@@ -220,14 +243,31 @@ function ensurePlan(D){
  const r=mul(hash(k+'plan')),rs=D.rs;
  const last=id=>{for(let i=rs.length-1;i>=0;i--)if(rs[i].g===id)return rs[i].t;return 0};
  const doms=DKEYS.filter(x=>x!=='cre').sort((a,b)=>(D.dm[a]-D.dm[b])||(r()-.5));
- const pick=[];const weak=G.filter(g=>g.dom===doms[0]).sort((a,b)=>last(a.id)-last(b.id))[0];pick.push(weak.id);
- const others=G.filter(g=>g.id!=='idea'&&g.id!==weak.id).sort(()=>r()-.5);const used=new Set([weak.dom]);
+ const pick=[];const okG=G.filter(g=>!hidden(g.id));const weak=okG.filter(g=>g.id!=='idea').sort((a,b)=>(D.dm[a.dom]-D.dm[b.dom])||(last(a.id)-last(b.id)))[0];pick.push(weak.id);
+ const others=okG.filter(g=>g.id!=='idea'&&g.id!==weak.id).sort(()=>r()-.5);const used=new Set([weak.dom]);
  for(const g of others){if(pick.length>=planSize()-1)break;if(!used.has(g.dom)){pick.push(g.id);used.add(g.dom)}}
  for(const g of others){if(pick.length>=planSize()-1)break;if(!pick.includes(g.id))pick.push(g.id)}
-  d.plan=[...pick,'idea'];saveLocal();pushDay(k);return d.plan;
+  if(hidden('idea')){for(const g of others){if(pick.length>=planSize())break;if(!pick.includes(g.id))pick.push(g.id)}d.plan=pick}else d.plan=[...pick,'idea'];saveLocal();pushDay(k);return d.plan;
 }
-function ensureCh(D){const k=today(),d=day(k);if(d.ch)return d.ch;const plan=d.plan||[],r=mul(hash(k+'ch')),pool=G.filter(g=>g.max>1&&!plan.includes(g.id)),g=pool[Math.floor(r()*pool.length)],base=lvOf(g.id,D.rs);
+function ensureCh(D){const k=today(),d=day(k);if(d.ch)return d.ch;const plan=d.plan||[],r=mul(hash(k+'ch')),pool=G.filter(g=>g.max>1&&!plan.includes(g.id)&&!hidden(g.id)),g=pool[Math.floor(r()*pool.length)],base=lvOf(g.id,D.rs);
  d.ch={g:g.id,lv:Math.min(g.max,base+2),base};saveLocal();pushDay(k);return d.ch}
+function skipGame(id){const k=today(),d=day(k),D=derive();if(!d.plan||!d.plan.includes(id))return null;const g0=GM[id];
+ const cand=G.filter(g=>!hidden(g.id)&&g.id!=='idea'&&!d.plan.includes(g.id)&&!doneToday(g.id));if(!cand.length)return null;
+ const same=cand.filter(g=>g.dom===g0.dom),nx=(same.length?same:cand)[Math.floor(Math.random()*(same.length?same:cand).length)];
+ d.plan=d.plan.map(x=>x===id?nx.id:x);saveLocal();pushDay(k);return nx}
+function setHidden(id,on){const h=new Set(S.set.hide||[]);on?h.add(id):h.delete(id);S.set.hide=[...h];saveLocal();pushSet()}
+/* 思考工坊每日两项 */
+const wDoneToday=id=>(S.days[today()]?.w||[]).some(w=>w.m===id);
+function ensureWPlan(D){const k=today(),d=day(k);if(d.wp&&d.wp.length)return d.wp;
+ const r=mul(hash(k+'wp')),ok=Object.keys(WM).filter(id=>!hidden('w:'+id));if(!ok.length)return[];
+ const weakDim=WDK.slice().sort((a,b)=>(D.td[a]-D.td[b])||(r()-.5))[0];
+ const lastW=id=>{for(let i=D.ws.length-1;i>=0;i--)if(D.ws[i].m===id)return D.ws[i].t;return 0};
+ const first=ok.filter(id=>WM[id].dims.includes(weakDim)).sort((a,b)=>lastW(a)-lastW(b))[0]||ok[0];
+ const rest=ok.filter(id=>id!==first&&WM[id].b!==WM[first].b).sort((a,b)=>(lastW(a)-lastW(b))||(r()-.5));
+ d.wp=[first,rest[0]||ok.find(x=>x!==first)].filter(Boolean);saveLocal();pushDay(k);return d.wp}
+function skipWork(id){const k=today(),d=day(k);if(!d.wp||!d.wp.includes(id))return null;
+ const cand=Object.keys(WM).filter(x=>!hidden('w:'+x)&&!d.wp.includes(x)&&!wDoneToday(x));if(!cand.length)return null;const nx=cand[Math.floor(Math.random()*cand.length)];
+ d.wp=d.wp.map(x=>x===id?nx:x);saveLocal();pushDay(k);return nx}
 const chDone=()=>(S.days[today()]?.r||[]).find(r=>r.ch);
 const doneToday=id=>(S.days[today()]?.r||[]).some(r=>r.g===id);
 
@@ -252,7 +292,7 @@ function renderHome(D){
  $('flower').innerHTML=flower(D);
  $('xpbar').style.width=(D.lv.into/D.lv.need*100)+'%';$('xptx').textContent=`${D.lv.into} / ${D.lv.need} XP · 下一级 Lv ${D.lv.L+1}`;
  $('k-streak').textContent=D.st.cur;$('k-freeze').textContent=D.st.fz;
- const t=today(),mon=addD(t,-dow(t));let wm=0;D.rs.forEach(r=>{if(ymd(new Date(r.t))>=mon)wm+=(r.d||0)/60});$('k-week').textContent=Math.round(wm);
+ const t=today(),mon=addD(t,-dow(t));let wm=0;[...D.rs,...D.ws].forEach(r=>{if(ymd(new Date(r.t))>=mon)wm+=(r.d||0)/60});$('k-week').textContent=Math.round(wm);
  // 计划
  const plan=ensurePlan(D),nd=plan.filter(doneToday).length,nx=plan.find(id=>!doneToday(id));
  const EST={idea:2,nback:2,fallacy:2.5,shop:2,code:2.5,matrix:2,tower:2,corsi:1.5,chain:1.5,timer:1.5};const mins=Math.round(plan.reduce((a,id)=>a+(EST[id]||1.2),0));
@@ -260,6 +300,7 @@ function renderHome(D){
   ${!nx?`<div class="done-msg">今天的训练全部完成，连续 ${D.st.cur} 天。明天会根据你的弱项换一套。</div>`:''}
   <div class="pl">${plan.map(id=>{const g=GM[id];return `<button class="pli${doneToday(id)?' done':''}" data-g="${id}" style="--c:${dcol(g)}"><span class="gi">${icon(id)}</span><span><b>${g.n}</b><small>${DOM[g.dom][0]}${g.max>1?' · Lv '+lvOf(id,D.rs):''}${id===plan[0]&&id!=='idea'?' · 今日弱项':''}</small></span><span class="st"></span></button>`}).join('')}</div>
   ${nx?`<button class="big" id="go-plan">${nd?'继续：'+GM[nx].n:'开始今日训练'}</button>`:`<button class="big ghost" id="go-free">去训练馆加练</button>`}`;
+ renderWCard(D,$('wplan'),true);
  // 越级挑战
  const ch=ensureCh(D),cg=GM[ch.g],chr=chDone();
  $('chal').innerHTML=`<h3>今日越级挑战<span>成功 +40 XP</span></h3><button class="pli${chr?' done':''}" data-ch="1" style="--c:${dcol(cg)}"><span class="gi">${icon(cg.id)}</span><span><b>${cg.n}</b><small>${DOM[cg.dom][0]} · 直接挑战 Lv ${ch.lv}（你现在 Lv ${ch.base}）</small></span><span class="st"></span></button><p class="mut" style="margin:10px 0 0;font-size:14px">${chr?(chr.p>=60?`挑战成功，表现 ${chr.p}。明天换一个。`:`这次表现 ${chr.p}，差一点。明天会换一个新挑战。`):'表现达到 60 算成功。不影响你平时的难度，每天一次机会。'}</p>`;
@@ -275,7 +316,7 @@ function renderHome(D){
 
 function renderGym(D){
  $('gym').innerHTML=DKEYS.map(k=>{const gs=G.filter(g=>g.dom===k);return `<div class="dom" style="--c:${DOM[k][1]}"><h3>${DOM[k][0]}<span>能力 ${Math.round(D.dm[k])}</span></h3><div class="gg">${gs.map(g=>{const lv=lvOf(g.id,D.rs),st=g.max>1?Math.ceil(lv/g.max*5):Math.min(5,Math.ceil(D.plays[g.id]/4));
-  return `<button class="gc" data-g="${g.id}" style="--c:${dcol(g)}">${icon(g.id)}<b>${g.n}</b><small>${g.max>1?`Lv ${lv} / ${g.max}`:`${D.plays[g.id]} 局`} · 最佳 ${D.bestP[g.id]}</small><span class="stars">${[1,2,3,4,5].map(i=>`<i class="${i<=st?'on':''}"></i>`).join('')}</span></button>`}).join('')}</div></div>`}).join('');
+  return `<button class="gc${hidden(g.id)?' hid':''}" data-g="${g.id}" style="--c:${dcol(g)}">${icon(g.id)}<b>${g.n}</b><small>${hidden(g.id)?'已隐藏 · ':''}${g.max>1?`Lv ${lv} / ${g.max}`:`${D.plays[g.id]} 局`} · 最佳 ${D.bestP[g.id]}</small><span class="stars">${[1,2,3,4,5].map(i=>`<i class="${i<=st?'on':''}"></i>`).join('')}</span></button>`}).join('')}</div></div>`}).join('');
 }
 
 const W_=new Map();
@@ -310,7 +351,7 @@ function renderGrow(D){
  // 热力图
  const start=addD(mon,-19*7);let cells='';
  for(let w=0;w<20;w++)for(let d=0;d<7;d++){const k=addD(start,w*7+d);if(k>t){cells+='<i class="fut"></i>';continue}
-  const m=(S.days[k]?.r||[]).reduce((a,r)=>a+(r.d||0)/60,0);cells+=`<i class="${m<=0?'':m<3?'l1':m<6?'l2':m<10?'l3':'l4'}" title="${k} · ${Math.round(m)} 分钟"></i>`}
+  const m=[...(S.days[k]?.r||[]),...(S.days[k]?.w||[])].reduce((a,r)=>a+(r.d||0)/60,0);cells+=`<i class="${m<=0?'':m<3?'l1':m<6?'l2':m<10?'l3':'l4'}" title="${k} · ${Math.round(m)} 分钟"></i>`}
  $('heat').innerHTML=`<div class="heat">${cells}</div><p class="mut" style="margin:8px 0 0;font-size:13px">每格一天，颜色越深练得越久。</p>`;
  // 累计
  const u=unlocked(D);
@@ -328,21 +369,24 @@ function renderAch(D){
 }
 
 let TAB='home';
-function renderAll(){const D=derive();renderHome(D);if(TAB==='gym')renderGym(D);if(TAB==='grow')renderGrow(D);if(TAB==='ach')renderAch(D);renderSync()}
+function renderAll(){const D=derive();renderHome(D);if(TAB==='gym')renderGym(D);if(TAB==='think')renderThink(D);if(TAB==='grow')renderGrow(D);if(TAB==='ach')renderAch(D);renderSync()}
 function showTab(s){TAB=s;document.querySelectorAll('.scr').forEach(x=>x.hidden=x.id!=='s-'+s);document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));window.scrollTo(0,0);renderAll()}
 
 /* ========== 弹层 ========== */
 function sheet(html){$('sheet').innerHTML=html;$('sheet').hidden=false;$('sheet-bg').hidden=false}
 function closeSheet(){$('sheet').hidden=true;$('sheet-bg').hidden=true}
 function gameSheet(id){
- const g=GM[id],D=derive(),rs=D.rs.filter(r=>r.g===id).slice(-20),lv=lvOf(id,D.rs);
+ const g=GM[id],D=derive(),rs=D.rs.filter(r=>r.g===id).slice(-20),lv=lvOf(id,D.rs),h=hidden(id),inPlan=(S.days[today()]?.plan||[]).includes(id)&&!doneToday(id);
  const sp=rs.length>1?(()=>{const w=300,h=60,mx=100;return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path d="${rs.map((r,i)=>`${i?'L':'M'}${(i*(w-8)/(rs.length-1)+4).toFixed(1)} ${(h-4-rating(r)/mx*(h-8)).toFixed(1)}`).join('')}" fill="none" stroke="${DOM[g.dom][2]}" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>`})():'';
  sheet(`<div class="sh-h" style="--c:${dcol(g)}"><span class="gi">${icon(id)}</span><div><h2>${g.n}</h2><p>${DOM[g.dom][0]} · ${g.max>1?`难度 Lv ${lv} / ${g.max}`:'无难度分级'}</p></div></div>
   <p class="d">${g.desc}</p><div class="sci">${g.sci}</div>
   <div class="gstat"><div><b class="num">${g.max>1?lv:'—'}</b><span>当前难度</span></div><div><b class="num">${D.bestP[id]}</b><span>最佳表现</span></div><div><b class="num">${D.plays[id]}</b><span>已玩局数</span></div></div>
   ${sp?`<div class="spark"><p class="mut" style="margin:0 0 4px;font-size:13px">最近 ${rs.length} 局的综合评分</p>${sp}</div>`:''}
-  <button class="big" id="sh-go" style="background:${dcol(g)}">开始训练</button>`);
- $('sh-go').onclick=()=>{closeSheet();startGame(id,{plan:false})};
+  <button class="big" id="sh-go" style="background:${dcol(g)}">开始训练</button>
+  <div class="duo3">${inPlan?'<button class="big ghost" id="sh-skip">今天跳过</button>':''}<button class="big ghost" id="sh-hide">${h?'恢复出现':'不再出现'}</button></div>`);
+ $('sh-go').onclick=()=>{closeSheet();startGame(id,{plan:inPlan})};
+ if($('sh-skip'))$('sh-skip').onclick=()=>{const nx=skipGame(id);closeSheet();renderAll();toast(nx?`已换成：${nx.n}`:'没有可以替换的游戏了')};
+ $('sh-hide').onclick=()=>{setHidden(id,!h);if(!h&&inPlan)skipGame(id);closeSheet();renderAll();toast(h?'已恢复，会重新出现在每日计划里':'已隐藏，不会再排进每日计划。可在设置里恢复')};
 }
 function settingsSheet(){
  const seg=(k,opts)=>`<div class="seg" data-k="${k}">${opts.map(([v,l])=>`<button data-v="${v}" class="${S.set[k]===v?'on':''}">${l}</button>`).join('')}</div>`;
@@ -350,12 +394,15 @@ function settingsSheet(){
   <div class="set-row"><p>音效</p>${seg('sound',[[true,'开'],[false,'关']])}</div>
   <div class="set-row"><p>震动反馈<small>仅部分安卓手机支持</small></p>${seg('buzz',[[true,'开'],[false,'关']])}</div>
   <div class="set-row"><p>每日训练量<small>从明天的计划开始生效</small></p>${seg('size',[[5,'标准 5 项'],[3,'轻量 3 项']])}</div>
+  <div class="set-row" style="display:block"><p>已隐藏的游戏和题型<small>点一下就恢复</small></p><div class="hidl" id="hidl"></div></div>
   <div class="set-row"><p>数据保存<small id="sync-st"></small></p></div>
   ${CF.url?'<div class="set-row" style="border:0;padding-bottom:0"><p>云端同步<small id="cs-st"></small></p></div><div id="cs"></div>':''}
   <div class="set-row"><p>存档备份<small>换手机或清理浏览器前，先导出存档码保存好</small></p><div class="seg"><button id="ex-btn">导出</button><button id="im-btn">导入</button></div></div><div class="io" id="io"></div>
   <div class="sci" style="margin-top:16px">关于效果：研究显示脑力训练的进步主要体现在练过的任务上，它能让大脑每天“开机”，但不能替代睡眠、运动和不依赖 AI 的深度思考。脑雾长期不缓解，请去医院检查。</div>
   <button class="big alt" id="sh-close">完成</button>`);
  renderSync();renderCloudBox();
+ const drawHid=()=>{const h=S.set.hide||[];$('hidl').innerHTML=h.length?h.map(x=>`<button data-h="${esc(x)}">${esc(x.startsWith('w:')?(WM[x.slice(2)]||{n:x}).n:(GM[x]||{n:x}).n)} ✕</button>`).join(''):'<span class="mut" style="font-size:14px">没有隐藏任何内容</span>'};drawHid();
+ $('hidl').onclick=e=>{const b=e.target.closest('[data-h]');if(!b)return;setHidden(b.dataset.h,false);drawHid();renderAll();toast('已恢复')};
  $('sheet').querySelectorAll('.seg').forEach(s=>s.onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=s.dataset.k;let v=b.dataset.v;v=v==='true'?true:v==='false'?false:+v;S.set[k]=v;saveLocal();pushSet();s.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))});
  $('sh-close').onclick=closeSheet;
  $('ex-btn').onclick=()=>{let code='';try{code=btoa(unescape(encodeURIComponent(JSON.stringify({v:1,days:S.days,set:S.set}))))}catch(e){}
@@ -387,11 +434,11 @@ let T={iv:[],to:[],keys:[],fn:[]},RUN=null;
 function clearT(){T.iv.forEach(clearInterval);T.to.forEach(clearTimeout);T.keys.forEach(f=>removeEventListener('keydown',f));T.fn.forEach(f=>{try{f()}catch(e){}});T={iv:[],to:[],keys:[],fn:[]}}
 function hud(a){$('ov-hud').innerHTML=a.map(s=>`<span>${esc(s)}</span>`).join('')}
 function openOv(g){const ov=$('ov');ov.style.setProperty('--g',DOM[g.dom][2]);$('ov-name').textContent=g.n;hud([]);ov.hidden=false;document.body.style.overflow='hidden'}
-function closeOv(){clearT();RUN=null;$('ov').hidden=true;document.body.style.overflow='';renderAll()}
+function closeOv(){clearT();RUN=null;$('ov').hidden=true;$('ov').classList.remove('paper');$('ov-body').classList.remove('wkb');document.body.style.overflow='';renderAll()}
 
 function startGame(id,opt={}){
  const g=GM[id],D=derive(),base=lvOf(id,D.rs),lv=opt.ch?opt.lv:base;
- clearT();openOv(g);RUN={id,plan:!!opt.plan,ch:!!opt.ch,base,phase:'intro'};
+ clearT();$('ov').classList.remove('paper');$('ov-body').classList.remove('wkb');openOv(g);RUN={id,plan:!!opt.plan,ch:!!opt.ch,base,phase:'intro'};
  $('ov-body').innerHTML=`<div class="intro"><span class="gi">${icon(id)}</span><h2>${g.n}</h2>${g.max>1?`<span class="lvl">${opt.ch?'越级挑战 · ':'难度 '}Lv ${lv} / ${g.max}</span>`:''}<p>${g.how(lv)}</p><button class="gbtn" id="ov-go">开始</button></div>`;
  $('ov-go').onclick=()=>countdown(id,lv);
 }
@@ -458,10 +505,73 @@ async function review(r){
  }catch(e){box.innerHTML='<p style="margin:0">暂时没能拿到点评，稍后可以在下一局再试。</p>'}
 }
 
+
+/* ========== 思考工坊 ========== */
+const wIcon=id=>`<svg viewBox="0 0 24 24"><path d="${W.P[id]}"/></svg>`;
+const wBest=(id,D)=>D.ws.filter(w=>w.m===id).reduce((a,w)=>Math.max(a,w.sc),0);
+const wCount=(id,D)=>D.ws.filter(w=>w.m===id).length;
+function renderWCard(D,el,home){if(!el)return;
+ const wp=ensureWPlan(D),nd=wp.filter(wDoneToday).length,nx=wp.find(id=>!wDoneToday(id));
+ el.innerHTML=`<h3>思考工坊<span>${nd} / ${wp.length} · 约 ${wp.reduce((a,id)=>a+WM[id].mins,0)} 分钟</span></h3>
+  ${!wp.length?'<p class="mut" style="margin:0">所有题型都被你隐藏了，去设置里恢复几个吧。</p>':''}
+  ${wp.length&&!nx?'<div class="done-msg">今天的深度思考完成了。想多练可以去工坊随便挑。</div>':''}
+  <div class="pl">${wp.map(id=>{const m=WM[id];return `<button class="pli${wDoneToday(id)?' done':''}" data-w="${id}" style="--c:${m.c}"><span class="gi">${wIcon(id)}</span><span><b>${m.n}</b><small>${m.bn} · ${m.dims.map(d=>W.DIMS[d][0]).join(' ')}</small></span><span class="st"></span></button>`}).join('')}</div>
+  ${nx?`<button class="big" id="${home?'go-w':'go-w2'}" style="background:${WM[nx].c}">${nd?'继续：'+WM[nx].n:'开始今日思考'}</button>`:home?'<button class="big ghost" id="go-think">去思考工坊</button>':''}`;
+}
+function renderThink(D){
+ renderWCard(D,$('wplan2'),false);
+ const td=D.td,avg=Math.round(WDK.reduce((a,k)=>a+td[k],0)/WDK.length);
+ $('tdims').innerHTML=`<p class="mut" style="margin:0 0 10px;font-size:13px">每个能力取最近 5 次相关题目的平均分。思考力 ${avg}</p>`+WDK.map(k=>`<div class="tdim"><span>${W.DIMS[k][0]}<small>${W.DIMS[k][1]}</small></span><i><em style="width:${td[k]}%"></em></i><b class="num">${Math.round(td[k])}</b></div>`).join('');
+ $('boards').innerHTML=W.BOARDS.map(([bid,bn,bd,c,ids])=>`<div class="dom" style="--c:${c}"><h3>${bn}<span>${bd}</span></h3><div class="gg">${ids.map(id=>{const m=WM[id],h=hidden('w:'+id),n=wCount(id,D);
+  return `<button class="gc wc${h?' hid':''}" data-wm="${id}" style="--c:${c}">${wIcon(id)}<b>${m.n}</b><small>${h?'已隐藏':n?`${n} 次 · 最佳 ${wBest(id,D)}`:'还没做过'}</small><span class="tags">${m.dims.map(d=>`<i>${W.DIMS[d][0]}</i>`).join('')}</span></button>`}).join('')}</div></div>`).join('');
+ const recent=D.ws.slice(-20).reverse();
+ $('whist').innerHTML=recent.length?recent.map(w=>{const m=WM[w.m]||{n:w.m,c:'#888'};return `<details class="idea-d"><summary>${esc(w.q)}<span>${esc(ymd(new Date(w.t)).slice(5))} · ${esc(m.n)} · ${w.sc} 分${w.fu?' · 已答追问':''}</span></summary><p class="wh-a">${esc(w.a)}</p>${w.fb?`<p class="wh-f"><b>做得好</b>${esc(w.fb.good)}</p><p class="wh-f"><b>改进</b>${esc(w.fb.fix)}</p>${w.fb.x?`<p class="wh-f"><b>参考</b>${esc(w.fb.x)}</p>`:''}`:''}${w.fu?`<p class="wh-f"><b>追问</b>${esc(w.fb.follow)}<br>${esc(w.fu.a)}<br><i>${esc(w.fu.r)}</i></p>`:''}</details>`}).join(''):'<p class="mut" style="margin:0">做完的题目和 AI 点评都会存在这里，随时回看。</p>';
+ $('think-sub').textContent=`已完成 ${D.ws.length} 题 · ${Object.keys(WM).length} 种题型 · AI 出题和点评`;
+}
+function workSheet(id){
+ const m=WM[id],D=derive(),h=hidden('w:'+id),inPlan=(S.days[today()]?.wp||[]).includes(id)&&!wDoneToday(id);
+ sheet(`<div class="sh-h" style="--c:${m.c}"><span class="gi">${wIcon(id)}</span><div><h2>${m.n}</h2><p>${m.bn} · 约 ${m.mins} 分钟</p></div></div>
+  <p class="d">${m.desc}</p>
+  <div class="sci"><b>训练的能力</b><br>${m.dims.map(d=>`${W.DIMS[d][0]}：${W.DIMS[d][1]}`).join('<br>')}</div>
+  <div class="gstat"><div><b class="num">${wCount(id,D)}</b><span>已做次数</span></div><div><b class="num">${wBest(id,D)}</b><span>最高分</span></div><div><b class="num">${m.dims.map(d=>Math.round(D.td[d])).join('/')}</b><span>相关能力</span></div></div>
+  <button class="big" id="sh-go" style="background:${m.c}">开始</button>
+  <div class="duo3">${inPlan?'<button class="big ghost" id="sh-skip">今天跳过</button>':''}<button class="big ghost" id="sh-hide">${h?'恢复出现':'不再出现'}</button></div>`);
+ $('sh-go').onclick=()=>{closeSheet();startWork(id,inPlan)};
+ if($('sh-skip'))$('sh-skip').onclick=()=>{const nx=skipWork(id);closeSheet();renderAll();toast(nx?`已换成：${WM[nx].n}`:'没有可以替换的题型了')};
+ $('sh-hide').onclick=()=>{setHidden('w:'+id,!h);if(!h){const d=S.days[today()];if(d&&d.wp&&d.wp.includes(id)&&!wDoneToday(id))skipWork(id)}closeSheet();renderAll();toast(h?'已恢复，会重新出现在每日计划里':'已隐藏，不会再排进每日计划。可在设置里恢复')};
+}
+let NEWS=null;
+async function aiCall(tier,messages,max_tokens,temperature){
+ const r=await fetch(CF.url.replace(/\/$/,'')+'/functions/v1/ai',{method:'POST',headers:{apikey:CF.key,Authorization:'Bearer '+CF.key,'Content-Type':'application/json'},body:JSON.stringify({op:'chat',tier,messages,max_tokens,temperature}),signal:AbortSignal.timeout(120000)});
+ const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||'HTTP '+r.status);return d.text||''}
+async function getNews(){if(NEWS&&NEWS.k===today())return NEWS.items;
+ const r=await fetch(CF.url.replace(/\/$/,'')+'/functions/v1/ai',{method:'POST',headers:{apikey:CF.key,Authorization:'Bearer '+CF.key,'Content-Type':'application/json'},body:JSON.stringify({op:'news'}),signal:AbortSignal.timeout(30000)});
+ const d=await r.json();const items=(d.items||[]).filter(x=>!/死亡|遇难|身亡|爆炸|袭击|丧生/.test(x.title));NEWS={k:today(),items};return items}
+function startWork(id,plan){
+ const m=WM[id];if(!CF.url){toast('思考工坊需要联网的 AI，当前版本没有配置');return}
+ clearT();const ov=$('ov');ov.classList.add('paper');ov.style.setProperty('--g',m.c);$('ov-name').textContent='思考工坊 · '+m.n;hud([]);ov.hidden=false;document.body.style.overflow='hidden';
+ RUN={id:'w:'+id,work:true,plan:!!plan,phase:'intro'};
+ const body=$('ov-body');body.classList.add('wkb');
+ const api={body,toast,sfx,confetti:()=>confetti(140),cleanup:f=>T.fn.push(f),dirty:()=>{if(RUN)RUN.phase='play'},
+  ai:aiCall,news:getNews,close:closeOv,start:(nid,pl)=>startWork(nid,pl),
+  save:rec=>{const k=today(),before=derive(),u0=new Set(S.seen||[]);rec.id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);rec.t=Date.now();
+   const d=day(k);(d.w=d.w||[]).push(rec);saveLocal();pushDay(k);
+   const D=derive(),u1=unlocked(D),newA=ACHL.filter(a=>u1.has(a.id)&&!u0.has(a.id));S.seen=[...new Set([...(S.seen||[]),...u1])];saveLocal();if(RUN)RUN.phase='res';
+   const nxId=RUN&&RUN.plan?(d.wp||[]).find(x=>!wDoneToday(x)):null;
+   if(D.lv.L>before.lv.L)setTimeout(()=>toast(`升级到 Lv ${D.lv.L} · ${titleOf(D.lv.L)}`),1200);
+   return{gain:D.xp-before.xp,L:D.lv.L,lvUp:D.lv.L>before.lv.L,newA,next:nxId?WM[nxId]:null}},
+  followUp:(rid,a,r)=>{for(const d of Object.values(S.days)){const w=(d.w||[]).find(x=>x.id===rid);if(w){if(!w.fu){w.fu={a:a.slice(0,3000),r:r.slice(0,1500)};saveLocal();pushDay(d.k);return 10}return 0}}return 0}};
+ W.run(id,api);
+}
+
 /* ========== 事件 ========== */
 $('tabs').onclick=e=>{const b=e.target.closest('button');if(b)showTab(b.dataset.s)};
 document.addEventListener('click',e=>{
  const chb=e.target.closest('[data-ch]');if(chb){if(chDone()){toast('今天的越级挑战已经用过了，明天再来');return}const ch=day(today()).ch;if(ch)startGame(ch.g,{ch:true,lv:ch.lv});return}
+ const wp=e.target.closest('[data-w]');if(wp){if(wDoneToday(wp.dataset.w))startWork(wp.dataset.w,false);else workSheet(wp.dataset.w);return}
+ const wm=e.target.closest('[data-wm]');if(wm){workSheet(wm.dataset.wm);return}
+ if(e.target.closest('#go-w')||e.target.closest('#go-w2')){const nx=(day(today()).wp||[]).find(x=>!wDoneToday(x));if(nx)startWork(nx,true);return}
+ if(e.target.closest('#go-think')){showTab('think');return}
  const p=e.target.closest('.pli');if(p){gameSheet(p.dataset.g);return}
  const gc=e.target.closest('.gc');if(gc){gameSheet(gc.dataset.g);return}
  if(e.target.closest('#go-plan')){const plan=day(today()).plan||[];const nx=plan.find(id=>!doneToday(id));if(nx)startGame(nx,{plan:true});return}
@@ -471,7 +581,7 @@ $('btn-set').onclick=settingsSheet;
 $('sheet-bg').onclick=closeSheet;
 let exitArm=0;
 $('ov-x').onclick=()=>{if(!RUN||RUN.phase==='intro'||RUN.phase==='res'){closeOv();return}
- if(Date.now()-exitArm<2500){closeOv();return}exitArm=Date.now();toast('再点一次退出，本局不保存')};
+ if(Date.now()-exitArm<2500){closeOv();return}exitArm=Date.now();toast(RUN.work?'再点一次退出，写的内容不会保存':'再点一次退出，本局不保存')};
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){renderAll();cloudPull()}});
 addEventListener('online',()=>cloudPull(true));
 if($('cloud-tip'))$('cloud-tip').querySelector('button').onclick=settingsSheet;

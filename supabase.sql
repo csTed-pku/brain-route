@@ -19,6 +19,7 @@ returns jsonb language sql immutable set search_path = public as $$
   select b || jsonb_build_object(
     'plan', coalesce(nullif(b->'plan', 'null'::jsonb), a->'plan', 'null'::jsonb),
     'ch',   coalesce(nullif(b->'ch',   'null'::jsonb), a->'ch',   'null'::jsonb),
+    'wp',   coalesce(nullif(b->'wp',   'null'::jsonb), a->'wp',   'null'::jsonb),
     'r', coalesce((
       select jsonb_agg(x order by (x->>'t')::bigint)
       from (
@@ -29,6 +30,18 @@ returns jsonb language sql immutable set search_path = public as $$
           select x from jsonb_array_elements(coalesce(a->'r', '[]'::jsonb)) x
         ) s
         order by x->>'id', (x ? 'ai') desc
+      ) d
+    ), '[]'::jsonb),
+    'w', coalesce((
+      select jsonb_agg(x order by (x->>'t')::bigint)
+      from (
+        select distinct on (x->>'id') x
+        from (
+          select x from jsonb_array_elements(coalesce(b->'w', '[]'::jsonb)) x
+          union all
+          select x from jsonb_array_elements(coalesce(a->'w', '[]'::jsonb)) x
+        ) s
+        order by x->>'id', (x ? 'fu') desc
       ) d
     ), '[]'::jsonb)
   )
