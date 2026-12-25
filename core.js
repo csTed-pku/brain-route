@@ -107,7 +107,7 @@ if(window.claude&&window.claude.use){window.claude.use('sample').then(s=>{SAMPLE
 const allR=(until)=>Object.values(S.days).flatMap(d=>d.r||[]).filter(r=>until==null||r.t<=until).sort((a,b)=>a.t-b.t);
 const rating=r=>{const g=GM[r.g];if(!g)return 0;return g.max>1?((r.lv-1)/(g.max-1))*75+r.p*.25:r.p};
 const xpOf=r=>10+Math.round(r.p*.3)+r.lv*2+(r.ch&&r.p>=60?40:0);
-const xpW=w=>15+Math.round(w.sc*.4)+(w.fu?10:0);
+const xpW=w=>w.sk?0:15+Math.round(w.sc*.4)+(w.fu?10:0);
 const allW=()=>Object.values(S.days).flatMap(d=>d.w||[]).sort((a,b)=>a.t-b.t);
 function tdims(ws){const o={};WDK.forEach(k=>{const v=ws.filter(w=>w.dims&&w.dims[k]!=null).slice(-5).map(w=>w.dims[k]*10);o[k]=v.length?v.reduce((a,b)=>a+b,0)/v.length:0});return o}
 const mOf=x=>(x.d||0)/60;
@@ -218,7 +218,7 @@ const ACH=[
   ['wall','十八般武艺','思考工坊十种题型都做过','全',D=>[D.wModes,10]],
   ['w85','惊艳','思考题拿到 85 分以上','85',D=>[D.wTop,85]],
   ['w95','教练服了','思考题拿到 95 分以上','95',D=>[D.wTop,95]],
-  ['wdb','辩才','AI 辩论拿到 80 分以上 3 次','辩',D=>[D.wDeb,3]],
+  ['wdb','辩才','观点交锋拿到 80 分以上 3 次','辩',D=>[D.wDeb,3]],
   ['wfu','追根究底','回答追问 20 次','追',D=>[D.wFu,20]],
   ['ws7','一周深想','连续 7 天都做思考题','7',D=>[D.wBest,7]],
   ['wd30','三十天思考','累计 30 天做过思考题','30',D=>[D.wDays,30]]]],
@@ -525,7 +525,7 @@ function renderThink(D){
  $('boards').innerHTML=W.BOARDS.map(([bid,bn,bd,c,ids])=>`<div class="dom" style="--c:${c}"><h3>${bn}<span>${bd}</span></h3><div class="gg">${ids.map(id=>{const m=WM[id],h=hidden('w:'+id),n=wCount(id,D);
   return `<button class="gc wc${h?' hid':''}" data-wm="${id}" style="--c:${c}">${wIcon(id)}<b>${m.n}</b><small>${h?'已隐藏':n?`${n} 次 · 最佳 ${wBest(id,D)}`:'还没做过'}</small><span class="tags">${m.dims.map(d=>`<i>${W.DIMS[d][0]}</i>`).join('')}</span></button>`}).join('')}</div></div>`).join('');
  const recent=D.ws.slice(-20).reverse();
- $('whist').innerHTML=recent.length?recent.map(w=>{const m=WM[w.m]||{n:w.m,c:'#888'};return `<details class="idea-d"><summary>${esc(w.q)}<span>${esc(ymd(new Date(w.t)).slice(5))} · ${esc(m.n)} · ${w.sc} 分${w.fu?' · 已答追问':''}</span></summary><p class="wh-a">${esc(w.a)}</p>${w.fb?`<p class="wh-f"><b>做得好</b>${esc(w.fb.good)}</p><p class="wh-f"><b>改进</b>${esc(w.fb.fix)}</p>${w.fb.x?`<p class="wh-f"><b>参考</b>${esc(w.fb.x)}</p>`:''}`:''}${w.fu?`<p class="wh-f"><b>追问</b>${esc(w.fb.follow)}<br>${esc(w.fu.a)}<br><i>${esc(w.fu.r)}</i></p>`:''}</details>`}).join(''):'<p class="mut" style="margin:0">做完的题目和 AI 点评都会存在这里，随时回看。</p>';
+ $('whist').innerHTML=recent.length?recent.map(w=>{const m=WM[w.m]||{n:w.m,c:'#888'};return `<details class="idea-d"><summary>${esc(w.q)}<span>${esc(ymd(new Date(w.t)).slice(5))} · ${esc(m.n)} · ${w.sk?'跳过 · 0 分':w.sc+' 分'}${w.fu?' · 已答追问':''}</span></summary><p class="wh-a">${esc(w.a)}</p>${w.fb?`<p class="wh-f"><b>做得好</b>${esc(w.fb.good)}</p><p class="wh-f"><b>改进</b>${esc(w.fb.fix)}</p>${w.fb.x?`<p class="wh-f"><b>参考</b>${esc(w.fb.x)}</p>`:''}`:''}${w.fu?`<p class="wh-f"><b>追问</b>${esc(w.fb.follow)}<br>${esc(w.fu.a)}<br><i>${esc(w.fu.r)}</i></p>`:''}</details>`}).join(''):'<p class="mut" style="margin:0">做完的题目和 AI 点评都会存在这里，随时回看。</p>';
  $('think-sub').textContent=`已完成 ${D.ws.length} 题 · ${Object.keys(WM).length} 种题型 · AI 出题和点评`;
 }
 function workSheet(id){
@@ -535,9 +535,9 @@ function workSheet(id){
   <div class="sci"><b>训练的能力</b><br>${m.dims.map(d=>`${W.DIMS[d][0]}：${W.DIMS[d][1]}`).join('<br>')}</div>
   <div class="gstat"><div><b class="num">${wCount(id,D)}</b><span>已做次数</span></div><div><b class="num">${wBest(id,D)}</b><span>最高分</span></div><div><b class="num">${m.dims.map(d=>Math.round(D.td[d])).join('/')}</b><span>相关能力</span></div></div>
   <button class="big" id="sh-go" style="background:${m.c}">开始</button>
-  <div class="duo3">${inPlan?'<button class="big ghost" id="sh-skip">今天跳过</button>':''}<button class="big ghost" id="sh-hide">${h?'恢复出现':'不再出现'}</button></div>`);
+  <div class="duo3">${inPlan?'<button class="big ghost" id="sh-skip">跳过 · 记 0 分</button>':''}<button class="big ghost" id="sh-hide">${h?'恢复出现':'不再出现'}</button></div>`);
  $('sh-go').onclick=()=>{closeSheet();startWork(id,inPlan)};
- if($('sh-skip'))$('sh-skip').onclick=()=>{const nx=skipWork(id);closeSheet();renderAll();toast(nx?`已换成：${WM[nx].n}`:'没有可以替换的题型了')};
+ if($('sh-skip'))$('sh-skip').onclick=()=>{const k=today(),d=day(k),dims={};WM[id].dims.forEach(x=>dims[x]=0);(d.w=d.w||[]).push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),t:Date.now(),m:id,q:WM[id].n,a:'（跳过）',sc:0,dims,sk:1,d:0,fb:{good:'',fix:'',better:'',follow:'',x:''}});saveLocal();pushDay(k);closeSheet();renderAll();toast('已跳过，这题记 0 分')};
  $('sh-hide').onclick=()=>{setHidden('w:'+id,!h);if(!h){const d=S.days[today()];if(d&&d.wp&&d.wp.includes(id)&&!wDoneToday(id))skipWork(id)}closeSheet();renderAll();toast(h?'已恢复，会重新出现在每日计划里':'已隐藏，不会再排进每日计划。可在设置里恢复')};
 }
 let NEWS=null;

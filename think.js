@@ -18,7 +18,7 @@ const DIMS={
 const BOARDS=[
  ['read','阅读','读懂一篇文字背后的东西','#0c8f8f',['read','ask']],
  ['news','时事','从今天的新闻里练判断','#6d5efc',['news','steel']],
- ['duel','辩论','和 AI 正面交锋','#e8453c',['debate','socra']],
+ ['duel','交锋','让 AI 挑你观点的毛病','#e8453c',['debate','socra']],
  ['say','表达与决策','说清楚，选得好','#2747f5',['explain','decide']],
  ['make','创作','把想象写下来','#d9480f',['story','meta']]
 ];
@@ -37,10 +37,10 @@ const P={ /* 图标路径（描边风格） */
 const MODES={
  read:{n:'阅读理解',b:'read',dims:['sum','inf'],mins:6,desc:'AI 现写一篇四百字左右的短文，你回答三道题：概括主旨、找出没明说的前提、做一个推断。'},
  ask:{n:'提问力',b:'read',dims:['ask','inf'],mins:4,desc:'读一段让人困惑的材料，写下你最想问的三个问题。好问题比好答案更难。'},
- news:{n:'时事评论',b:'news',dims:['arg','per','exp'],mins:5,desc:'从今天的真实新闻标题里挑一条，AI 把它变成一道评论题，你写出自己的观点。'},
- steel:{n:'替反方说话',b:'news',dims:['per','arg'],mins:4,desc:'给你一个很多人相信的观点，你要替相反的一方写出最有力的论证。'},
- debate:{n:'AI 辩论',b:'duel',dims:['reb','arg','exp'],mins:8,desc:'选正方或反方，和 AI 辩三个回合，最后由 AI 当裁判判胜负。'},
- socra:{n:'苏格拉底追问',b:'duel',dims:['arg','reb'],mins:6,desc:'说出一个你相信的观点，AI 连续追问三次，看你能不能守住、说清楚。'},
+ news:{n:'时事评论',b:'news',dims:['arg','per','exp'],mins:5,desc:'从今天的真实新闻里一次出三道评论题，逐题写出你的观点；不想答的可以跳过，记 0 分。'},
+ steel:{n:'替反方说话',b:'news',dims:['per','arg'],mins:4,desc:'一次给你三个很多人相信的观点，每题都替相反的一方写出最有力的论证。'},
+ debate:{n:'观点交锋',b:'duel',dims:['arg','reb','per'],mins:8,desc:'给你一个议题，你自由说出自己的看法，不用选正反方。AI 批判你的观点，你再补充修正，三轮后打分。'},
+ socra:{n:'苏格拉底追问',b:'duel',dims:['arg','reb'],mins:6,desc:'系统给你一个观点，AI 连续追问三次，看你能不能守住、说清楚。'},
  explain:{n:'讲给孩子听',b:'say',dims:['exp','sum'],mins:3,desc:'把一个概念讲给 12 岁的孩子听，两百字以内，至少用一个例子或比喻。'},
  decide:{n:'决策推演',b:'say',dims:['dec','per'],mins:5,desc:'面对一个没有标准答案的两难情境，列出选项和代价，做出你的选择。'},
  story:{n:'脑洞续写',b:'make',dims:['cre','exp'],mins:5,desc:'AI 给你一个悬念开头和两条限制，你接着往下写。'},
@@ -68,17 +68,41 @@ function run(id,api){
  const m=MODES[id],body=api.body;let alive=true;api.cleanup(()=>{alive=false;stopMic()});
  let rec=null;
  function stopMic(){if(rec){try{rec.stop()}catch(e){}rec=null}}
+ const UA=navigator.userAgent,IOS=/iP(hone|ad|od)/.test(UA)||(/Mac/.test(UA)&&navigator.maxTouchPoints>1),WX=/MicroMessenger/i.test(UA),STANDALONE=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
+ const KB=IOS?'点一下输入框，在弹出的键盘上点<b>麦克风</b>图标（空格键旁或右下角）就能说话。如果键盘上没有麦克风：打开 iPhone 的<b>设置 → 通用 → 键盘</b>，打开<b>启用听写</b>。':'点一下输入框，在输入法键盘上找<b>麦克风</b>或<b>语音</b>按钮，按住说话。搜狗、讯飞、百度、微信输入法都有这个功能。';
+ function micHelp(btn,ta,why){const wf=btn.closest('.wf');let h=wf.nextElementSibling;if(!h||!h.classList.contains('mic-help')){h=document.createElement('div');h.className='mic-help';wf.after(h)}
+  h.innerHTML=`<p><b>网页语音用不了：</b>${why}</p><p><b>改用键盘听写：</b>${KB}</p>`;btn.lastChild.textContent='键盘听写';btn.classList.add('kb');ta.focus()}
+ function webSpeechBlocked(){
+  if(!SR)return IOS?'iPhone 上只有 Safari 支持网页语音，Chrome、微信等浏览器不行。':'这个浏览器不支持网页语音。';
+  if(WX)return '微信里的浏览器不支持网页语音。';
+  if(IOS&&STANDALONE)return '从桌面图标打开时，iPhone 不允许网页使用语音识别。用 Safari 直接打开网址就可以用。';
+  return null}
  function bindMic(btn,ta){
   btn.onclick=()=>{
-   if(!SR){api.toast('这个浏览器不支持网页语音，可以用键盘上的麦克风听写');ta.focus();return}
+   if(btn.classList.contains('kb')){ta.focus();return}
+   const blocked=webSpeechBlocked();if(blocked){micHelp(btn,ta,blocked);return}
    if(rec&&rec._btn===btn){stopMic();return}stopMic();
-   const r=new SR();r.lang='zh-CN';r.continuous=true;r.interimResults=true;r._btn=btn;const base=ta.value;
-   r.onresult=e=>{let s='';for(let i=0;i<e.results.length;i++)s+=e.results[i][0].transcript;ta.value=base+s;ta.dispatchEvent(new Event('input'))};
-   r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')api.toast('没有麦克风权限，可以在浏览器设置里打开，或用键盘听写')};
-   r.onend=()=>{btn.classList.remove('on');btn.lastChild.textContent='语音';if(rec===r)rec=null};
-   try{r.start();rec=r;btn.classList.add('on');btn.lastChild.textContent='在听…'}catch(e){api.toast('语音没能启动，再点一次试试')}
+   const r=new SR();r.lang='zh-CN';r.continuous=!IOS;r.interimResults=true;r._btn=btn;let base=ta.value,got=false,err=null,done='';
+   r.onresult=e=>{got=true;let fin='',tmp='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)fin+=x[0].transcript;else tmp+=x[0].transcript}done+=fin;ta.value=base+done+tmp;ta.dispatchEvent(new Event('input'))};
+   r.onerror=e=>{err=e.error};
+   r.onend=()=>{btn.classList.remove('on');if(rec===r)rec=null;btn.lastChild.textContent='语音';
+    const M={'not-allowed':'浏览器没有拿到麦克风权限。'+(IOS?'在 iPhone 的设置 → Safari → 麦克风里改成“询问”或“允许”。':'点地址栏左侧的锁形图标，允许使用麦克风。'),
+     'service-not-allowed':IOS?'iPhone 的听写功能没打开：设置 → 通用 → 键盘 → 启用听写；同时在设置 → Siri 里打开 Siri。':'浏览器的语音服务被关闭了。',
+     'network':'语音识别服务连不上。安卓上的 Chrome 需要连到谷歌的服务器，在国内通常用不了。',
+     'audio-capture':'没有检测到麦克风，可能被别的 App 占用了。','language-not-supported':'这个浏览器不支持中文语音识别。'};
+    if(err&&err!=='aborted'&&err!=='no-speech'){micHelp(btn,ta,M[err]||('语音识别出错（'+err+'）。'));return}
+    if(!got&&err==='no-speech')api.toast('没听到声音，再点一次“语音”靠近手机说')};
+   try{r.start();rec=r;btn.classList.add('on');btn.lastChild.textContent='在听…点我停'}catch(e){micHelp(btn,ta,'语音没能启动。')}
   }}
- function field(key,ph,rows=6){return `<div class="wf"><textarea id="wt-${key}" rows="${rows}" placeholder="${esc(ph)}"></textarea><div class="wfb"><span class="cnt" id="wc-${key}">0 字</span><button class="mic" id="wm-${key}" type="button">${MIC}<span>语音</span></button></div></div>`}
+ function field(key,ph,rows=6,skip=false){return `<div class="wf" id="wf-${key}"><textarea id="wt-${key}" rows="${rows}" placeholder="${esc(ph)}"></textarea><div class="wfb"><span class="cnt" id="wc-${key}">0 字</span><span class="wfr">${skip?`<button class="skp" id="ws-${key}" type="button">跳过 · 0 分</button>`:''}<button class="mic" id="wm-${key}" type="button">${MIC}<span>语音</span></button></span></div></div>`}
+ let SCALE=1;
+ const skipAllBtn=()=>`<button class="wk-link" id="wk-zero" type="button">整题跳过（记 0 分）</button>`;
+ function bindZero(q){const b=document.getElementById('wk-zero');if(b)b.onclick=()=>{let arm=b.dataset.arm;if(!arm){b.dataset.arm=1;b.textContent='再点一次确认跳过，这题记 0 分';return}stopMic();zero(q)}}
+ function zero(q){const dims={};m.dims.forEach(d=>dims[d]=0);
+  const res=api.save({m:id,q:String(q||m.n).slice(0,200),a:'（跳过）',sc:0,dims,sk:1,d:Math.round((Date.now()-t0)/1000),fb:{good:'',fix:'',better:'',follow:'',x:''}});
+  body.innerHTML=`<div class="wk">${head()}<div class="wk-card"><h4>已跳过</h4><p>这题记 0 分，不加经验值，相关能力的平均分会被拉低一点。</p></div>${res.next?`<button class="gbtn" id="wk-next" style="background:${m.c}">下一项：${esc(res.next.n)}</button>`:''}<div class="duo"><button id="wk-again">再来一题</button><button id="wk-done">完成</button></div></div>`;
+  if(res.next)document.getElementById('wk-next').onclick=()=>api.start(res.next.id,true);
+  document.getElementById('wk-again').onclick=()=>api.start(id,false);document.getElementById('wk-done').onclick=api.close}
  function wire(keys){keys.forEach(k=>{const ta=document.getElementById('wt-'+k),c=document.getElementById('wc-'+k);ta.oninput=()=>{c.textContent=ta.value.replace(/\s/g,'').length+' 字';api.dirty()};bindMic(document.getElementById('wm-'+k),ta)})}
  const val=k=>document.getElementById('wt-'+k).value.trim();
  const len=s=>s.replace(/\s/g,'').length;
@@ -86,19 +110,17 @@ function run(id,api){
  function loading(t){body.innerHTML=`<div class="wk-load">${head()}<div class="dots"><i></i><i></i><i></i></div><p>${esc(t)}</p></div>`}
  function fail(retry,msg){if(!alive)return;body.innerHTML=`<div class="wk">${head()}<div class="wk-card"><p>${esc(msg||'AI 暂时没有响应，可能是网络问题。')}</p></div><button class="gbtn" id="wk-retry">再试一次</button></div>`;document.getElementById('wk-retry').onclick=retry}
  async function gen(prompt,max=1200){const t=await api.ai('fast',[{role:'user',content:prompt}],max,0.9);return parseJSON(t)}
- function swapBtn(){return `<button class="wk-link" id="wk-swap" type="button">换一题</button>`}
- function bindSwap(){const b=document.getElementById('wk-swap');if(b)b.onclick=()=>run(id,api)}
 
  /* 评分 */
  async function grade(material,answer,extraKey,extraDesc,t0,q,extraRec){
   loading('AI 教练正在逐句看你的回答…');
   const dl=m.dims.map(d=>`"${d}"（${DIMS[d][0]}：${DIMS[d][1]}）`).join('、');
-  const prompt=`训练类型：${m.n}。${m.desc}\n\n【题目与材料】\n${material}\n\n【用户的回答】\n${answer}\n\n请评估用户的回答。评分要拉开差距：敷衍、跑题或明显不足的回答给 40 分以下，合格的回答 55 到 70，真正出色的才给 85 以上。按这些维度各打 0 到 10 分：${dl}。\n只输出 JSON：{"score":0到100的整数,"dims":{${m.dims.map(d=>`"${d}":分数`).join(',')}},"good":"做得最好的一点，引用用户原话说明","fix":"最该改进的一点，要具体到怎么改","better":"示范：把用户回答里最弱的一句改写得更好","follow":"一个逼用户再深想一层的追问"${extraKey?`,"${extraKey}":"${extraDesc}"`:''}}`;
+  const prompt=`训练类型：${m.n}。${m.desc}\n\n【题目与材料】\n${material}\n\n【用户的回答】\n${answer}\n\n请评估用户的回答。标着“（跳过）”的题用户没有作答，不要评价它们，只按作答的部分打分（跳过的题系统会另外按 0 分折算）。评分要拉开差距：敷衍、跑题或明显不足的回答给 40 分以下，合格的回答 55 到 70，真正出色的才给 85 以上。按这些维度各打 0 到 10 分：${dl}。\n只输出 JSON：{"score":0到100的整数,"dims":{${m.dims.map(d=>`"${d}":分数`).join(',')}},"good":"做得最好的一点，引用用户原话说明","fix":"最该改进的一点，要具体到怎么改","better":"示范：把用户回答里最弱的一句改写得更好","follow":"一个逼用户再深想一层的追问"${extraKey?`,"${extraKey}":"${extraDesc}"`:''}}`;
   let v;
   try{v=parseJSON(await api.ai('pro',[{role:'system',content:'你是一位严格、具体、鼓励人的中文思维训练教练。你的反馈要短、准、可操作，不说空话。'},{role:'user',content:prompt}],1400,0.3))}
   catch(e){if(alive)fail(()=>grade(material,answer,extraKey,extraDesc,t0,q,extraRec),'点评没拿到，你的回答还在，可以再试一次。');return}
   if(!alive)return;
-  const sc=Math.max(0,Math.min(100,Math.round(+v.score||0)));const dims={};m.dims.forEach(d=>{dims[d]=Math.max(0,Math.min(10,Math.round(+((v.dims||{})[d])||0)))});
+  const sc=Math.round(Math.max(0,Math.min(100,+v.score||0))*SCALE);const dims={};m.dims.forEach(d=>{dims[d]=Math.round(Math.max(0,Math.min(10,+((v.dims||{})[d])||0))*SCALE)});
   const rec=Object.assign({m:id,q:String(q).slice(0,200),a:String(answer).slice(0,6000),sc,dims,d:Math.round((Date.now()-t0)/1000),fb:{good:v.good||'',fix:v.fix||'',better:v.better||'',follow:v.follow||'',x:extraKey?(v[extraKey]||''):''}},extraRec||{});
   const res=api.save(rec);showFeedback(rec,res,extraKey);
  }
@@ -136,11 +158,18 @@ function run(id,api){
 
  /* 通用：一段材料 + 若干输入框 */
  function answerScreen(o){
-  body.innerHTML=`<div class="wk">${head()}${o.top||''}<div class="wk-qs">${o.fields.map(f=>`<p class="wq">${esc(f.q)}</p>${field(f.k,f.ph||'写下你的回答，也可以点“语音”直接说',f.rows||5)}`).join('')}</div>${o.hint?`<p class="wk-hint">${esc(o.hint)}</p>`:''}<button class="gbtn" id="wk-sub" style="background:${m.c}">提交，让 AI 点评</button>${o.noSwap?'':swapBtn()}</div>`;
-  body.scrollTop=0;wire(o.fields.map(f=>f.k));bindSwap();
+  const multi=o.fields.length>1;SCALE=1;
+  body.innerHTML=`<div class="wk">${head()}${o.top||''}<div class="wk-qs">${o.fields.map(f=>`<p class="wq">${esc(f.q)}</p>${f.pre!=null?`<div class="wk-mat sm" id="wp-${f.k}"></div>`:''}${field(f.k,f.ph||'写下你的回答，也可以点“语音”直接说',f.rows||5,multi)}`).join('')}</div>${o.hint?`<p class="wk-hint">${esc(o.hint)}</p>`:''}<button class="gbtn" id="wk-sub" style="background:${m.c}">提交，让 AI 点评</button>${skipAllBtn()}</div>`;
+  o.fields.forEach(f=>{if(f.pre!=null){const el=document.getElementById('wp-'+f.k);f.pre.forEach(([cls,t])=>{const p=document.createElement(cls==='h'?'h4':'p');if(cls!=='h')p.className=cls;p.textContent=t;el.appendChild(p)})}});
+  body.scrollTop=0;wire(o.fields.map(f=>f.k));bindZero(o.q);
+  const sk=new Set();
+  o.fields.forEach(f=>{const b=document.getElementById('ws-'+f.k);if(!b)return;b.onclick=()=>{const ta=document.getElementById('wt-'+f.k),wf=document.getElementById('wf-'+f.k);
+   if(sk.has(f.k)){sk.delete(f.k);ta.disabled=false;wf.classList.remove('skipped');b.textContent='跳过 · 0 分'}else{sk.add(f.k);ta.disabled=true;wf.classList.add('skipped');b.textContent='已跳过 · 点此恢复'}}});
   document.getElementById('wk-sub').onclick=()=>{
-   for(const f of o.fields){if(len(val(f.k))<(f.min||8)){api.toast(`“${f.q.slice(0,12)}…”至少写 ${f.min||8} 个字`);document.getElementById('wt-'+f.k).focus();return}}
-   stopMic();o.submit(o.fields.map(f=>val(f.k)))}
+   const live=o.fields.filter(f=>!sk.has(f.k));
+   if(!live.length){stopMic();zero(o.q);return}
+   for(const f of live){if(len(val(f.k))<(f.min||8)){api.toast(`${f.q.slice(0,14)}：至少写 ${f.min||8} 个字，不想答可以点“跳过”`);document.getElementById('wt-'+f.k).focus();return}}
+   SCALE=live.length/o.fields.length;stopMic();o.submit(o.fields.map(f=>sk.has(f.k)?'（跳过）':val(f.k)))}
  }
  const t0=Date.now();
 
@@ -150,49 +179,42 @@ function run(id,api){
    try{v=await gen(`写一篇 380 到 450 字的中文${pick(GENRES)}，主题：${pick(TOPICS)}。要有明确的中心论点，并且暗含至少一个没有明说的前提假设。然后出 3 道题：第 1 题让读者用一两句话概括主旨；第 2 题问文章隐含了什么没明说的前提假设；第 3 题是一道需要推断的题，答案不能在文中直接找到。只输出 JSON：{"title":"标题","text":"正文，段落之间用\\n分隔","qs":["第1题","第2题","第3题"]}`,1600)}catch(e){fail(flows.read);return}
    if(!alive)return;const qs=(v.qs||[]).slice(0,3);if(qs.length<3||!v.text){fail(flows.read);return}
    const mat=`<div class="wk-mat"><h4></h4><div class="txt"></div></div>`;
-   answerScreen({top:mat,fields:qs.map((q,i)=>({k:'q'+i,q:(i+1)+'. '+q,rows:3,min:6})),submit:a=>grade(`《${v.title}》\n${v.text}\n\n题目：\n${qs.map((q,i)=>(i+1)+'. '+q).join('\n')}`,a.map((x,i)=>`第${i+1}题：${x}`).join('\n'),'ref','三道题各自的参考答案要点，简短',t0,v.title)});
+   answerScreen({q:v.title,top:mat,fields:qs.map((q,i)=>({k:'q'+i,q:(i+1)+'. '+q,rows:3,min:6})),submit:a=>grade(`《${v.title}》\n${v.text}\n\n题目：\n${qs.map((q,i)=>(i+1)+'. '+q).join('\n')}`,a.map((x,i)=>`第${i+1}题：${x}`).join('\n'),'ref','三道题各自的参考答案要点，简短',t0,v.title)});
    body.querySelector('.wk-mat h4').textContent=v.title||'';body.querySelector('.wk-mat .txt').innerHTML=String(v.text).split(/\n+/).map(p=>`<p>${esc(p)}</p>`).join('')},
   async ask(){loading('正在找一段值得追问的材料…');let v;
    try{v=await gen(`写一段 150 到 220 字的中文材料，描述一个让人困惑、值得追问的现象或情境（领域：${pick(FIELDS)}），要具体，像真实发生的事，但不要给出解释或原因。只输出 JSON：{"title":"标题","text":"材料正文"}`)}catch(e){fail(flows.ask);return}
    if(!alive)return;
-   answerScreen({top:`<div class="wk-mat"><h4></h4><div class="txt"><p></p></div></div>`,hint:'好问题的标准：能区分不同的解释、能被验证、问到关键前提。别问“为什么”就完事。',fields:[1,2,3].map(i=>({k:'a'+i,q:`你的第 ${i} 个问题`,rows:2,min:6})),submit:a=>grade(`《${v.title}》\n${v.text}\n\n要求：针对这段材料写出最想问的三个问题。`,a.map((x,i)=>`问题${i+1}：${x}`).join('\n'),'ref','高手会问的两个问题，以及为什么它们关键',t0,v.title)});
+   answerScreen({q:v.title,top:`<div class="wk-mat"><h4></h4><div class="txt"><p></p></div></div>`,hint:'好问题的标准：能区分不同的解释、能被验证、问到关键前提。别问“为什么”就完事。',fields:[1,2,3].map(i=>({k:'a'+i,q:`你的第 ${i} 个问题`,rows:2,min:6})),submit:a=>grade(`《${v.title}》\n${v.text}\n\n要求：针对这段材料写出最想问的三个问题。`,a.map((x,i)=>`问题${i+1}：${x}`).join('\n'),'ref','高手会问的两个问题，以及为什么它们关键',t0,v.title)});
    body.querySelector('.wk-mat h4').textContent=v.title||'';body.querySelector('.wk-mat p').textContent=v.text||''},
-  async news(){loading('正在拉取今天的新闻标题…');let items=[];
+  async news(){loading('正在拉取今天的新闻，出三道评论题…');let items=[];
    try{items=await api.news()}catch(e){}
    if(!alive)return;
-   if(!items.length){api.toast('新闻没拉到，先用一道常青话题');return newsQ({title:pick(TOPICS),src:'常青话题'})}
-   let pool=items.slice().sort(()=>Math.random()-.5);
-   const show=()=>{const four=pool.splice(0,4);if(four.length<4){pool=items.slice().sort(()=>Math.random()-.5)}
-    body.innerHTML=`<div class="wk">${head()}<p class="wq">挑一条你有话想说的新闻</p><div class="wk-news">${four.map((x,i)=>`<button data-i="${i}"><b></b><small>${esc(x.src)}</small></button>`).join('')}</div><button class="wk-link" id="wk-more" type="button">换一批</button></div>`;
-    body.querySelectorAll('.wk-news button').forEach((b,i)=>{b.querySelector('b').textContent=four[i].title;b.onclick=()=>newsQ(four[i])});
-    document.getElementById('wk-more').onclick=show};show()},
-  async steel(){const view=pick(VIEWS);
-   answerScreen({top:`<div class="wk-mat"><p class="mut">很多人相信：</p><h4></h4><p>你的任务：站到<b>相反</b>的一方，写出它最有力的论证。哪怕你自己并不同意。</p></div>`,hint:'提示：找出这个观点依赖的前提，再找事实、数据或反例去动摇它。',fields:[{k:'a',q:'相反一方最有力的论证',rows:8,min:60}],submit:a=>grade(`常见观点：「${view}」\n要求：替相反的一方写出最有力的论证。`,a[0],'ref','反方还可以用的两个更强的论据',t0,view)});
-   body.querySelector('.wk-mat h4').textContent=view},
-  async debate(){const motion=pick(MOTIONS);
-   body.innerHTML=`<div class="wk">${head()}<div class="wk-mat"><p class="mut">辩题</p><h4></h4><p>选一边。AI 会站到另一边，和你辩三个回合。</p></div><div class="duo2"><button class="gbtn" id="sd-y" style="background:${m.c}">我是正方</button><button class="gbtn" id="sd-n" style="background:#444a66">我是反方</button></div>${swapBtn()}</div>`;
-   body.querySelector('.wk-mat h4').textContent=motion;bindSwap();
-   const go=side=>{const me=side?'正方（支持）':'反方（反对）',opp=side?'反方（反对）':'正方（支持）',log=[];
+   const three=items.length>=3?items.slice().sort(()=>Math.random()-.5).slice(0,3):TOPICS.slice().sort(()=>Math.random()-.5).slice(0,3).map(t=>({title:t,src:'常青话题'}));
+   let v;try{v=await gen(`下面是今天的 3 条新闻标题：\n${three.map((x,i)=>`${i+1}. 「${x.title}」（${x.src}）`).join('\n')}\n请为每一条出一道时事评论题。注意：你只知道标题，不要编造具体数字、人名和细节；背景只写理解这个话题需要的常识，并说明“具体细节以原新闻为准”。只输出 JSON：{"items":[{"q":"一个有争议、可以表达立场的评论问题","bg":"60 到 120 字的背景"},{...},{...}]}，顺序和标题一致。`,1800)}catch(e){fail(flows.news);return}
+   if(!alive)return;const qs=(v.items||[]).slice(0,3);if(qs.length<3){fail(flows.news);return}
+   answerScreen({q:'时事评论 · '+qs.map(x=>x.q).join(' / ').slice(0,150),hint:'每题写法：先亮观点，再给两个理由，最后想想反对的人会怎么说。不想答的点“跳过”，记 0 分。',
+    fields:qs.map((x,i)=>({k:'n'+i,q:`第 ${i+1} 题`,pre:[['mut src',`${three[i].src} · ${three[i].title}`],['h',x.q||''],['bg',x.bg||'']],rows:6,min:40})),
+    submit:a=>grade(qs.map((x,i)=>`第${i+1}题\n新闻标题：「${three[i].title}」\n评论题：${x.q}\n背景：${x.bg}`).join('\n\n'),a.map((x,i)=>`第${i+1}题：${x}`).join('\n\n'),'ref','每道已作答的题各一个值得补充的角度',t0,'时事评论 · '+qs.map(x=>x.q).join(' / '),{news:three.map(x=>x.title)})})},
+  async steel(){const vs=VIEWS.slice().sort(()=>Math.random()-.5).slice(0,3);
+   answerScreen({q:'替反方说话 · '+vs.join(' / '),top:`<div class="wk-mat"><p>下面三个观点很多人都相信。你的任务：每题都站到<b>相反</b>的一方，写出它最有力的论证，哪怕你自己并不同意。</p></div>`,hint:'提示：找出这个观点依赖的前提，再用事实、数据或反例去动摇它。',
+    fields:vs.map((x,i)=>({k:'v'+i,q:`第 ${i+1} 题`,pre:[['mut','很多人相信：'],['h',x]],rows:6,min:40})),
+    submit:a=>grade(vs.map((x,i)=>`第${i+1}题 常见观点：「${x}」，要求替相反一方写出最有力的论证。`).join('\n'),a.map((x,i)=>`第${i+1}题：${x}`).join('\n\n'),'ref','每道已作答的题，反方还可以用的一个更强的论据',t0,'替反方说话 · '+vs.join(' / '))})},
+  async debate(){const motion=pick(MOTIONS),log=[];
     const round=n=>{
-     body.innerHTML=`<div class="wk">${head(` · 第 ${n} / 3 回合`)}<div class="wk-mat"><p class="mut">辩题 · 你是${me}</p><h4></h4></div><div class="chat" id="chat"></div><p class="wq">${n===1?'你的开篇立论':'回应对方，并推进你的论点'}</p>${field('a','先亮观点，再给理由和例子',5)}<button class="gbtn" id="wk-sub" style="background:${m.c}">${n<3?'发言':'最后陈词，请裁判判决'}</button></div>`;
-     body.querySelector('.wk-mat h4').textContent=motion;
+     body.innerHTML=`<div class="wk">${head(` · 第 ${n} / 3 轮`)}<div class="wk-mat"><p class="mut">议题 · 说出你真实的看法，不用选正反方</p><h4></h4></div><div class="chat" id="chat"></div><p class="wq">${n===1?'你怎么看？说出你的观点和理由':'回应 AI 的批判：补充、修正，或者坚持并给出更强的理由'}</p>${field('a',n===1?'可以支持、反对，也可以“有条件地支持”，说清楚为什么':'针对它说的问题回应',5)}<button class="gbtn" id="wk-sub" style="background:${m.c}">${n<3?'提交，让 AI 批判':'最后补充，请 AI 打分'}</button>${skipAllBtn()}</div>`;bindZero(motion);
+     body.querySelector('.wk-mat h4').textContent=motion+'？';
      const chat=document.getElementById('chat');log.forEach(x=>{const p=document.createElement('p');p.className=x.me?'me':'ai';p.textContent=x.t;chat.appendChild(p)});
      wire(['a']);body.scrollTop=body.scrollHeight;
      document.getElementById('wk-sub').onclick=async()=>{const a=val('a');if(len(a)<30){api.toast('至少写 30 个字');return}stopMic();log.push({me:1,t:a});
-      if(n===3){const tr=log.map(x=>(x.me?'用户':'AI')+'：'+x.t).join('\n');grade(`辩题：「${motion}」。用户是${me}，AI 是${opp}。三回合交锋记录：\n${tr}`,log.filter(x=>x.me).map((x,i)=>`第${i+1}回合：${x.t}`).join('\n'),'verdict','裁判结论：这场谁赢，为什么，用户在哪个回合最强、哪个回合最弱',t0,motion,{tr:log});return}
-      loading('对手正在组织反驳…');
-      try{const t=await api.ai('fast',[{role:'user',content:`你是辩论赛选手，持${opp}立场。辩题：「${motion}」。交锋记录：\n${log.map(x=>(x.me?'对方':'你')+'：'+x.t).join('\n')}\n\n请针对对方最新发言里最薄弱的地方反驳，再抛出一个对方必须回应的新论点。140 字以内，直接说，口语化，不要客套，不要用标题和列表。`}],500,0.8);
-       if(!alive)return;log.push({me:0,t:t.trim()});round(n+1)}catch(e){log.pop();api.toast('对手掉线了，再发一次试试');round(n)}}};
-    round(1)};
-   document.getElementById('sd-y').onclick=()=>go(true);document.getElementById('sd-n').onclick=()=>go(false)},
+      if(n===3){const tr=log.map(x=>(x.me?'用户':'AI 批判')+'：'+x.t).join('\n');grade(`议题：「${motion}」。用户自由表达观点，AI 批判，用户补充，共三轮。记录：\n${tr}`,log.filter(x=>x.me).map((x,i)=>`第${i+1}轮：${x.t}`).join('\n'),'verdict','总评：用户的观点经过批判后变得更扎实了吗？哪一轮回应得最好，哪个漏洞始终没补上',t0,motion,{tr:log});return}
+      loading('AI 正在找你观点里的漏洞…');
+      try{const t=await api.ai('fast',[{role:'user',content:`你是一位犀利但讲理的批评者。议题：「${motion}」。用户在表达自己的观点（不一定是正方或反方），对话记录：\n${log.map(x=>(x.me?'用户':'你')+'：'+x.t).join('\n')}\n\n请批判用户最新的发言：指出它最薄弱的一到两个地方（逻辑漏洞、没考虑到的情况、证据不足、概念模糊或自相矛盾），最好给一个具体的反例，最后用一个问题逼用户回应。150 字以内，直接说，口语化，不要客套，不要用标题和列表，不要替用户给出答案。`}],500,0.8);
+       if(!alive)return;log.push({me:0,t:t.trim()});round(n+1)}catch(e){log.pop();api.toast('没连上，再提交一次试试');round(n)}}};
+    round(1)},
   async socra(){
-   const cs=CLAIMS.slice().sort(()=>Math.random()-.5).slice(0,4);
-   body.innerHTML=`<div class="wk">${head()}<p class="wq">选一个你基本同意的观点，或者写你自己的</p><div class="wk-news">${cs.map(c=>`<button><b></b></button>`).join('')}</div>${field('own','或者写下你自己相信的一个观点',2)}<button class="gbtn" id="wk-own" style="background:${m.c}">用我写的观点</button></div>`;
-   body.querySelectorAll('.wk-news button').forEach((b,i)=>{b.querySelector('b').textContent=cs[i];b.onclick=()=>start(cs[i])});
-   wire(['own']);document.getElementById('wk-own').onclick=()=>{const v=val('own');if(len(v)<4){api.toast('先写下一个观点');return}start(v)};
    function start(claim){const log=[];
     const turn=(n,qn)=>{
-     body.innerHTML=`<div class="wk">${head(` · 第 ${n} / 4 轮`)}<div class="wk-mat"><p class="mut">你的观点</p><h4></h4></div><div class="chat" id="chat"></div>${qn?'<p class="wq">回答这个追问</p>':'<p class="wq">先说说你为什么相信它</p>'}${field('a','说出你的理由',4)}<button class="gbtn" id="wk-sub" style="background:${m.c}">${n<4?'回答':'回答并结束，看看你守住了没有'}</button></div>`;
+     body.innerHTML=`<div class="wk">${head(` · 第 ${n} / 4 轮`)}<div class="wk-mat"><p class="mut">你的观点（系统分配，就算你不同意也要尽量守住）</p><h4></h4></div><div class="chat" id="chat"></div>${qn?'<p class="wq">回答这个追问</p>':'<p class="wq">先说说你为什么相信它</p>'}${field('a','说出你的理由',4)}<button class="gbtn" id="wk-sub" style="background:${m.c}">${n<4?'回答':'回答并结束，看看你守住了没有'}</button>${skipAllBtn()}</div>`;bindZero(claim);
      body.querySelector('.wk-mat h4').textContent=claim;const chat=document.getElementById('chat');
      log.forEach(x=>{const p=document.createElement('p');p.className=x.me?'me':'ai';p.textContent=x.t;chat.appendChild(p)});wire(['a']);body.scrollTop=body.scrollHeight;
      document.getElementById('wk-sub').onclick=async()=>{const a=val('a');if(len(a)<10){api.toast('至少写 10 个字');return}stopMic();log.push({me:1,t:a});
@@ -200,29 +222,25 @@ function run(id,api){
       loading('提问者在想下一个问题…');
       try{const t=await api.ai('fast',[{role:'user',content:`你是苏格拉底式的提问者。对方的观点：「${claim}」。对话记录：\n${log.map(x=>(x.me?'对方':'你')+'：'+x.t).join('\n')}\n\n只问一个问题，针对对方论证中最含糊的概念、最可疑的前提或自相矛盾的地方。50 字以内。不要评价，不要给答案，不要客套。`}],300,0.7);
        if(!alive)return;log.push({me:0,t:t.trim()});turn(n+1,true)}catch(e){log.pop();api.toast('没连上，再点一次');turn(n,qn)}}};
-    turn(1,false)}},
+    turn(1,false)}
+   start(pick(CLAIMS))},
   async explain(){const c=pick(CONCEPTS);
-   answerScreen({top:`<div class="wk-mat"><p class="mut">把这个概念讲给一个 12 岁的孩子听</p><h4></h4><p>两百字以内，至少用一个生活里的例子或比喻，不能用术语解释术语。</p></div>`,fields:[{k:'a',q:'你的解释',rows:7,min:40}],submit:a=>grade(`概念：「${c}」。要求：讲给 12 岁孩子听，200 字以内，至少一个例子或比喻，不能用术语解释术语。另外检查解释是否准确。`,a[0],'demo','一个 80 字以内的高质量通俗解释示范',t0,c)});
+   answerScreen({q:c,top:`<div class="wk-mat"><p class="mut">把这个概念讲给一个 12 岁的孩子听</p><h4></h4><p>两百字以内，至少用一个生活里的例子或比喻，不能用术语解释术语。</p></div>`,fields:[{k:'a',q:'你的解释',rows:7,min:40}],submit:a=>grade(`概念：「${c}」。要求：讲给 12 岁孩子听，200 字以内，至少一个例子或比喻，不能用术语解释术语。另外检查解释是否准确。`,a[0],'demo','一个 80 字以内的高质量通俗解释示范',t0,c)});
    body.querySelector('.wk-mat h4').textContent=c},
   async decide(){loading('正在设计一个两难情境…');let v;
    try{v=await gen(`设计一个现实的两难决策情境（领域：${pick(['职场','家庭','创业','理财','人际关系','健康','学业','城市生活'])}），150 到 220 字，第二人称“你”，要有具体的约束（时间、钱、人际关系、信息不全等），没有标准答案。只输出 JSON：{"title":"标题","scene":"情境正文"}`)}catch(e){fail(flows.decide);return}
    if(!alive)return;
-   answerScreen({top:`<div class="wk-mat"><h4></h4><div class="txt"><p></p></div></div>`,hint:'写法建议：列出至少三个选项 → 每个选项的代价和风险 → 你的选择和理由 → 如果判断错了怎么补救。',fields:[{k:'a',q:'你会怎么做？',rows:9,min:80}],submit:a=>grade(`《${v.title}》\n${v.scene}`,a[0],'ref','一个高质量决策者会额外考虑的两个因素',t0,v.title)});
+   answerScreen({q:v.title,top:`<div class="wk-mat"><h4></h4><div class="txt"><p></p></div></div>`,hint:'写法建议：列出至少三个选项 → 每个选项的代价和风险 → 你的选择和理由 → 如果判断错了怎么补救。',fields:[{k:'a',q:'你会怎么做？',rows:9,min:80}],submit:a=>grade(`《${v.title}》\n${v.scene}`,a[0],'ref','一个高质量决策者会额外考虑的两个因素',t0,v.title)});
    body.querySelector('.wk-mat h4').textContent=v.title||'';body.querySelector('.wk-mat p').textContent=v.scene||''},
   async story(){loading('正在想一个开头…');let v;
    try{v=await gen(`给一个脑洞续写的开头：两三句话，悬念强，题材：${pick(STORYG)}。再给两条续写时必须满足的限制（比如必须出现某个物品、必须有一次反转、只能用对话推进等）。只输出 JSON：{"open":"开头","rules":["限制1","限制2"]}`)}catch(e){fail(flows.story);return}
    if(!alive)return;const rules=(v.rules||[]).slice(0,2);
-   answerScreen({top:`<div class="wk-mat"><p class="mut">开头</p><h4></h4><ul class="rules"></ul></div>`,fields:[{k:'a',q:'接着写（150 到 400 字）',rows:10,min:120}],submit:a=>grade(`开头：${v.open}\n限制：${rules.join('；')}`,a[0],'demo','一个更大胆的转折方向，两三句话',t0,v.open)});
+   answerScreen({q:v.open,top:`<div class="wk-mat"><p class="mut">开头</p><h4></h4><ul class="rules"></ul></div>`,fields:[{k:'a',q:'接着写（150 到 400 字）',rows:10,min:120}],submit:a=>grade(`开头：${v.open}\n限制：${rules.join('；')}`,a[0],'demo','一个更大胆的转折方向，两三句话',t0,v.open)});
    body.querySelector('.wk-mat h4').textContent=v.open||'';const ul=body.querySelector('.rules');rules.forEach(r=>{const li=document.createElement('li');li.textContent=r;ul.appendChild(li)})},
   async meta(){const w=pick(ABSTRACT);
-   answerScreen({top:`<div class="wk-mat"><p class="mut">给这个词写三个新鲜的比喻</p><h4></h4><p>别用“时间就是金钱”这种老话。好比喻要让人愣一下，然后觉得“对啊”。</p></div>`,fields:[1,2,3].map(i=>({k:'a'+i,q:`比喻 ${i}`,rows:2,min:6})),submit:a=>grade(`词语：「${w}」。要求：写三个新鲜、不落俗套的比喻。`,a.map((x,i)=>`${i+1}. ${x}`).join('\n'),'demo','两个高质量的比喻示范',t0,w)});
+   answerScreen({q:w,top:`<div class="wk-mat"><p class="mut">给这个词写三个新鲜的比喻</p><h4></h4><p>别用“时间就是金钱”这种老话。好比喻要让人愣一下，然后觉得“对啊”。</p></div>`,fields:[1,2,3].map(i=>({k:'a'+i,q:`比喻 ${i}`,rows:2,min:6})),submit:a=>grade(`词语：「${w}」。要求：写三个新鲜、不落俗套的比喻。`,a.map((x,i)=>`${i+1}. ${x}`).join('\n'),'demo','两个高质量的比喻示范',t0,w)});
    body.querySelector('.wk-mat h4').textContent=w}
  };
- async function newsQ(it){loading('正在把这条新闻变成一道评论题…');let v;
-  try{v=await gen(`这是今天的一条新闻标题：「${it.title}」（来源：${it.src}）。请把它变成一道时事评论题。注意：你只知道这个标题，不要编造具体数字、人名和细节；背景只写理解这个话题需要的常识，并说明“具体细节以原新闻为准”。只输出 JSON：{"q":"一个有争议、可以表达立场的评论问题","bg":"80 到 150 字的背景"}`)}catch(e){fail(()=>newsQ(it));return}
-  if(!alive)return;
-  answerScreen({top:`<div class="wk-mat"><p class="mut src"></p><h4></h4><p class="bg"></p></div>`,hint:'写法建议：先亮观点，再给两个理由，最后想想反对的人会怎么说，你怎么回应。',fields:[{k:'a',q:'你的观点',rows:8,min:60}],submit:a=>grade(`新闻标题：「${it.title}」\n评论题：${v.q}\n背景：${v.bg}`,a[0],'ref','这个话题上另一个值得考虑的角度',t0,v.q,{news:it.title})});
-  body.querySelector('.wk-mat .src').textContent=`${it.src} · ${it.title}`;body.querySelector('.wk-mat h4').textContent=v.q||'';body.querySelector('.wk-mat .bg').textContent=v.bg||''}
  flows[id]();
 }
 
