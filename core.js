@@ -34,11 +34,11 @@ function mergeDoc(x){
  const d=day(x.k);const ids=new Set(d.r.map(r=>r.id));let localOnly=d.r.some(r=>!(x.r||[]).some(y=>y.id===r.id));
  (x.r||[]).forEach(r=>{if(!ids.has(r.id))d.r.push(r);else{const i=d.r.findIndex(y=>y.id===r.id);if(r.ai&&!d.r[i].ai)d.r[i]=r}});
  d.r.sort((a,b)=>a.t-b.t);
- if(!d.ch&&x.ch)d.ch=x.ch;
+ if(x.ch&&(Array.isArray(x.ch)?x.ch.length:x.ch?1:0)>(Array.isArray(d.ch)?d.ch.length:d.ch?1:0))d.ch=x.ch;
  if(!d.plan&&x.plan)d.plan=x.plan;else if(d.plan&&!x.plan)localOnly=true;
  if(x.w&&x.w.length){d.w=d.w||[];x.w.forEach(w=>{const i=d.w.findIndex(y=>y.id===w.id);if(i<0)d.w.push(w);else if(w.fu&&!d.w[i].fu)d.w[i]=w});d.w.sort((a,b)=>a.t-b.t)}
  if((d.w||[]).some(w=>!(x.w||[]).some(y=>y.id===w.id)))localOnly=true;
- if(!d.wp&&x.wp)d.wp=x.wp;
+ if(x.wp&&(Array.isArray(x.wp)?x.wp.length:x.wp?1:0)>(Array.isArray(d.wp)?d.wp.length:d.wp?1:0))d.wp=x.wp;
  return localOnly;
 }
 async function initCloud(){
@@ -249,8 +249,12 @@ function ensurePlan(D){
  for(const g of others){if(pick.length>=planSize()-1)break;if(!pick.includes(g.id))pick.push(g.id)}
   if(hidden('idea')){for(const g of others){if(pick.length>=planSize())break;if(!pick.includes(g.id))pick.push(g.id)}d.plan=pick}else d.plan=[...pick,'idea'];saveLocal();pushDay(k);return d.plan;
 }
-function ensureCh(D){const k=today(),d=day(k);if(d.ch)return d.ch;const plan=d.plan||[],r=mul(hash(k+'ch')),pool=G.filter(g=>g.max>1&&!plan.includes(g.id)&&!hidden(g.id)),g=pool[Math.floor(r()*pool.length)],base=lvOf(g.id,D.rs);
- d.ch={g:g.id,lv:Math.min(g.max,base+2),base};saveLocal();pushDay(k);return d.ch}
+const CHN=4;
+const chList=()=>{const c=(S.days[today()]||{}).ch;return !c?[]:Array.isArray(c)?c:[c]};
+function ensureCh(D){const k=today(),d=day(k);let L=chList();if(L.length>=CHN)return L;
+ const plan=d.plan||[],r=mul(hash(k+'ch'+L.length)),pool=G.filter(g=>g.max>1&&!plan.includes(g.id)&&!hidden(g.id)&&!L.some(c=>c.g===g.id));
+ while(L.length<CHN&&pool.length){const g=pool.splice(Math.floor(r()*pool.length),1)[0],base=lvOf(g.id,D.rs);L.push({g:g.id,lv:Math.min(g.max,base+2),base})}
+ d.ch=L;saveLocal();pushDay(k);return L}
 function skipGame(id){const k=today(),d=day(k),D=derive();if(!d.plan||!d.plan.includes(id))return null;const g0=GM[id];
  const cand=G.filter(g=>!hidden(g.id)&&g.id!=='idea'&&!d.plan.includes(g.id)&&!doneToday(g.id));if(!cand.length)return null;
  const same=cand.filter(g=>g.dom===g0.dom),nx=(same.length?same:cand)[Math.floor(Math.random()*(same.length?same:cand).length)];
@@ -258,17 +262,19 @@ function skipGame(id){const k=today(),d=day(k),D=derive();if(!d.plan||!d.plan.in
 function setHidden(id,on){const h=new Set(S.set.hide||[]);on?h.add(id):h.delete(id);S.set.hide=[...h];saveLocal();pushSet()}
 /* 思考工坊每日两项 */
 const wDoneToday=id=>(S.days[today()]?.w||[]).some(w=>w.m===id);
-function ensureWPlan(D){const k=today(),d=day(k);if(d.wp&&d.wp.length)return d.wp;
- const r=mul(hash(k+'wp')),ok=Object.keys(WM).filter(id=>!hidden('w:'+id));if(!ok.length)return[];
+const WN=4;
+function ensureWPlan(D){const k=today(),d=day(k);if(d.wp&&d.wp.length>=WN)return d.wp;
+ const r=mul(hash(k+'wp')),ok=Object.keys(WM).filter(id=>!hidden('w:'+id));if(!ok.length)return d.wp||[];
  const weakDim=WDK.slice().sort((a,b)=>(D.td[a]-D.td[b])||(r()-.5))[0];
  const lastW=id=>{for(let i=D.ws.length-1;i>=0;i--)if(D.ws[i].m===id)return D.ws[i].t;return 0};
- const first=ok.filter(id=>WM[id].dims.includes(weakDim)).sort((a,b)=>lastW(a)-lastW(b))[0]||ok[0];
- const rest=ok.filter(id=>id!==first&&WM[id].b!==WM[first].b).sort((a,b)=>(lastW(a)-lastW(b))||(r()-.5));
- d.wp=[first,rest[0]||ok.find(x=>x!==first)].filter(Boolean);saveLocal();pushDay(k);return d.wp}
+ const wp=(d.wp||[]).filter(id=>WM[id]);
+ if(!wp.length)wp.push(ok.filter(id=>WM[id].dims.includes(weakDim)).sort((a,b)=>lastW(a)-lastW(b))[0]||ok[0]);
+ while(wp.length<Math.min(WN,ok.length)){const used=new Set(wp.map(x=>WM[x].b));const left=ok.filter(id=>!wp.includes(id)).sort((a,b)=>((used.has(WM[a].b)?1:0)-(used.has(WM[b].b)?1:0))||(lastW(a)-lastW(b))||(r()-.5));if(!left.length)break;wp.push(left[0])}
+ d.wp=wp;saveLocal();pushDay(k);return d.wp}
 function skipWork(id){const k=today(),d=day(k);if(!d.wp||!d.wp.includes(id))return null;
  const cand=Object.keys(WM).filter(x=>!hidden('w:'+x)&&!d.wp.includes(x)&&!wDoneToday(x));if(!cand.length)return null;const nx=cand[Math.floor(Math.random()*cand.length)];
  d.wp=d.wp.map(x=>x===id?nx:x);saveLocal();pushDay(k);return nx}
-const chDone=()=>(S.days[today()]?.r||[]).find(r=>r.ch);
+const chDone=g=>(S.days[today()]?.r||[]).find(r=>r.ch&&r.g===g);
 const doneToday=id=>(S.days[today()]?.r||[]).some(r=>r.g===id);
 
 /* ========== 渲染 ========== */
@@ -302,8 +308,8 @@ function renderHome(D){
   ${nx?`<button class="big" id="go-plan">${nd?'继续：'+GM[nx].n:'开始今日训练'}</button>`:`<button class="big ghost" id="go-free">去训练馆加练</button>`}`;
  renderWCard(D,$('wplan'),true);
  // 越级挑战
- const ch=ensureCh(D),cg=GM[ch.g],chr=chDone();
- $('chal').innerHTML=`<h3>今日越级挑战<span>成功 +40 XP</span></h3><button class="pli${chr?' done':''}" data-ch="1" style="--c:${dcol(cg)}"><span class="gi">${icon(cg.id)}</span><span><b>${cg.n}</b><small>${DOM[cg.dom][0]} · 直接挑战 Lv ${ch.lv}（你现在 Lv ${ch.base}）</small></span><span class="st"></span></button><p class="mut" style="margin:10px 0 0;font-size:14px">${chr?(chr.p>=60?`挑战成功，表现 ${chr.p}。明天换一个。`:`这次表现 ${chr.p}，差一点。明天会换一个新挑战。`):'表现达到 60 算成功。不影响你平时的难度，每天一次机会。'}</p>`;
+ const chs=ensureCh(D),nOk=chs.filter(c=>{const x=chDone(c.g);return x&&x.p>=60}).length,nTry=chs.filter(c=>chDone(c.g)).length;
+ $('chal').innerHTML=`<h3>今日越级挑战<span>${nTry} / ${chs.length} · 每个成功 +40 XP</span></h3><div class="pl">${chs.map(ch=>{const cg=GM[ch.g],chr=chDone(ch.g);return `<button class="pli${chr?' done':''}" data-ch="${ch.g}" style="--c:${dcol(cg)}"><span class="gi">${icon(cg.id)}</span><span><b>${cg.n}</b><small>${chr?(chr.p>=60?`成功 · 表现 ${chr.p}`:`表现 ${chr.p}，差一点`):`${DOM[cg.dom][0]} · 挑战 Lv ${ch.lv}（你现在 Lv ${ch.base}）`}</small></span><span class="st"></span></button>`}).join('')}</div><p class="mut" style="margin:10px 0 0;font-size:14px">表现达到 60 算成功，不影响平时的难度。每个挑战每天一次机会${nTry?`，今天已成功 ${nOk} 个`:''}。</p>`;
  // 本周
  const W='一二三四五六日';
  $('week').innerHTML=[...Array(7)].map((_,i)=>{const k=addD(mon,i),d=S.days[k];const cls=complete(k)?'full':D.st.frozen.has(k)?'frz':d&&d.r.length?'part':'';
@@ -537,7 +543,7 @@ function workSheet(id){
   <button class="big" id="sh-go" style="background:${m.c}">开始</button>
   <div class="duo3">${inPlan?'<button class="big ghost" id="sh-skip">跳过 · 记 0 分</button>':''}<button class="big ghost" id="sh-hide">${h?'恢复出现':'不再出现'}</button></div>`);
  $('sh-go').onclick=()=>{closeSheet();startWork(id,inPlan)};
- if($('sh-skip'))$('sh-skip').onclick=()=>{const k=today(),d=day(k),dims={};WM[id].dims.forEach(x=>dims[x]=0);(d.w=d.w||[]).push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),t:Date.now(),m:id,q:WM[id].n,a:'（跳过）',sc:0,dims,sk:1,d:0,fb:{good:'',fix:'',better:'',follow:'',x:''}});saveLocal();pushDay(k);closeSheet();renderAll();toast('已跳过，这题记 0 分')};
+ if($('sh-skip'))$('sh-skip').onclick=()=>{const k=today(),d=day(k),dims={};WM[id].dims.forEach(x=>dims[x]=0);(d.w=d.w||[]).push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),t:Date.now(),m:id,q:WM[id].n,a:'（跳过）',sc:0,dims,sk:1,d:0,fb:{good:'',fix:'',better:'',follow:'',x:''}});if(S.wc)delete S.wc[id];saveLocal();pushDay(k);closeSheet();renderAll();toast('已跳过，这题记 0 分')};
  $('sh-hide').onclick=()=>{setHidden('w:'+id,!h);if(!h){const d=S.days[today()];if(d&&d.wp&&d.wp.includes(id)&&!wDoneToday(id))skipWork(id)}closeSheet();renderAll();toast(h?'已恢复，会重新出现在每日计划里':'已隐藏，不会再排进每日计划。可在设置里恢复')};
 }
 let NEWS=null;
@@ -554,6 +560,7 @@ function startWork(id,plan){
  const body=$('ov-body');body.classList.add('wkb');
  const api={body,toast,sfx,confetti:()=>confetti(140),cleanup:f=>T.fn.push(f),dirty:()=>{if(RUN)RUN.phase='play'},
   ai:aiCall,news:getNews,close:closeOv,start:(nid,pl)=>startWork(nid,pl),
+  mem:()=>{S.wc=S.wc||{};return S.wc[id]||(S.wc[id]={})},memSave:o=>{(S.wc=S.wc||{})[id]=o;saveLocal()},memClear:()=>{if(S.wc)delete S.wc[id];saveLocal()},
   save:rec=>{const k=today(),before=derive(),u0=new Set(S.seen||[]);rec.id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);rec.t=Date.now();
    const d=day(k);(d.w=d.w||[]).push(rec);saveLocal();pushDay(k);
    const D=derive(),u1=unlocked(D),newA=ACHL.filter(a=>u1.has(a.id)&&!u0.has(a.id));S.seen=[...new Set([...(S.seen||[]),...u1])];saveLocal();if(RUN)RUN.phase='res';
@@ -567,7 +574,7 @@ function startWork(id,plan){
 /* ========== 事件 ========== */
 $('tabs').onclick=e=>{const b=e.target.closest('button');if(b)showTab(b.dataset.s)};
 document.addEventListener('click',e=>{
- const chb=e.target.closest('[data-ch]');if(chb){if(chDone()){toast('今天的越级挑战已经用过了，明天再来');return}const ch=day(today()).ch;if(ch)startGame(ch.g,{ch:true,lv:ch.lv});return}
+ const chb=e.target.closest('[data-ch]');if(chb){const g=chb.dataset.ch;if(chDone(g)){toast('这个挑战今天已经用过了，试试别的');return}const ch=chList().find(c=>c.g===g);if(ch)startGame(ch.g,{ch:true,lv:ch.lv});return}
  const wp=e.target.closest('[data-w]');if(wp){if(wDoneToday(wp.dataset.w))startWork(wp.dataset.w,false);else workSheet(wp.dataset.w);return}
  const wm=e.target.closest('[data-wm]');if(wm){workSheet(wm.dataset.wm);return}
  if(e.target.closest('#go-w')||e.target.closest('#go-w2')){const nx=(day(today()).wp||[]).find(x=>!wDoneToday(x));if(nx)startWork(nx,true);return}
