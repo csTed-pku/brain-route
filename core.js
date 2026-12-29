@@ -34,11 +34,12 @@ function mergeDoc(x){
  const d=day(x.k);const ids=new Set(d.r.map(r=>r.id));let localOnly=d.r.some(r=>!(x.r||[]).some(y=>y.id===r.id));
  (x.r||[]).forEach(r=>{if(!ids.has(r.id))d.r.push(r);else{const i=d.r.findIndex(y=>y.id===r.id);if(r.ai&&!d.r[i].ai)d.r[i]=r}});
  d.r.sort((a,b)=>a.t-b.t);
- if(x.ch&&(Array.isArray(x.ch)?x.ch.length:x.ch?1:0)>(Array.isArray(d.ch)?d.ch.length:d.ch?1:0))d.ch=x.ch;
- if(!d.plan&&x.plan)d.plan=x.plan;else if(d.plan&&!x.plan)localOnly=true;
+ const take=(f,mf)=>{if(!x[f])return;if(!d[f]){d[f]=x[f];d[mf]=x[mf]||null;return}if(JSON.stringify(d[f])===JSON.stringify(x[f])){if(x[mf]&&!d[mf])d[mf]=x[mf];return}
+  const lm=d[mf]||{},rm=x[mf]||{},le=lm.e||0,re=rm.e||0,lc=lm.c||9e15,rc=rm.c||9e15;
+  if(re>le||(re===le&&(rc<lc||(rc===lc&&JSON.stringify(x[f])<JSON.stringify(d[f]))))){d[f]=x[f];d[mf]=x[mf]||null}else localOnly=true};
+ take('plan','pm');take('ch','cm');take('wp','wm');if(d.plan&&!x.plan)localOnly=true;
  if(x.w&&x.w.length){d.w=d.w||[];x.w.forEach(w=>{const i=d.w.findIndex(y=>y.id===w.id);if(i<0)d.w.push(w);else if(w.fu&&!d.w[i].fu)d.w[i]=w});d.w.sort((a,b)=>a.t-b.t)}
  if((d.w||[]).some(w=>!(x.w||[]).some(y=>y.id===w.id)))localOnly=true;
- if(x.wp&&(Array.isArray(x.wp)?x.wp.length:x.wp?1:0)>(Array.isArray(d.wp)?d.wp.length:d.wp?1:0))d.wp=x.wp;
  return localOnly;
 }
 async function initCloud(){
@@ -70,6 +71,10 @@ const normCode=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const fmtCode=c=>(normCode(c).match(/.{1,4}/g)||[]).join('-');
 function newCode(){const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',b=new Uint8Array(24);crypto.getRandomValues(b);return[...b].map(x=>A[x%32]).join('')}
 let syncSt='';
+function mergeWC(rw){const lw=S.wc=S.wc||{};let localNewer=false;const old=Date.now()-7*864e5;
+ new Set([...Object.keys(lw),...Object.keys(rw)]).forEach(k=>{const a=lw[k],b=rw[k],ta=(a&&a._t)||0,tb=(b&&b._t)||0;
+  if(tb>ta)lw[k]=b;else if(ta>tb)localNewer=true;if(lw[k]&&lw[k]._del&&lw[k]._t<old)delete lw[k]});
+ return localNewer}
 async function deriveCode(user,pass){const enc=new TextEncoder(),key=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveBits']);
  const bits=new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode('brain-route/v1/'+user),iterations:150000},key,256));
  const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';return 'U'+[...bits].map(x=>A[x%32]).join('')}
@@ -78,13 +83,13 @@ async function rpc(fn,body){const r=await fetch(CF.url.replace(/\/$/,'')+'/rest/
 const pushQ=new Set();let pushT=null;
 function cloudPush(k){if(!cloudOK())return;pushQ.add(k);clearTimeout(pushT);pushT=setTimeout(flushPush,600)}
 async function flushPush(){const ks=[...pushQ];pushQ.clear();
- for(const k of ks){try{const d=S.days[k];await rpc('brain_push',{p_code:S.sync.code,p_k:k,p_data:k==='settings'?{set:S.set,wc:S.wc||{},wcT:S.wcT||0}:{k,plan:d.plan||null,r:d.r,ch:d.ch||null,w:d.w||[],wp:d.wp||null}});S.sync.last=Date.now();syncSt='ok'}catch(e){syncSt='err';pushQ.add(k)}}
+ for(const k of ks){try{const d=S.days[k];await rpc('brain_push',{p_code:S.sync.code,p_k:k,p_data:k==='settings'?{set:S.set,wc:S.wc||{}}:{k,plan:d.plan||null,r:d.r,ch:d.ch||null,w:d.w||[],wp:d.wp||null,pm:d.pm||null,wm:d.wm||null,cm:d.cm||null}});S.sync.last=Date.now();syncSt='ok'}catch(e){syncSt='err';pushQ.add(k)}}
  saveLocal();renderSync()}
 let pulling=null,lastPull=0;
 function cloudPull(force){if(!cloudOK())return Promise.resolve();if(pulling)return pulling;if(!force&&Date.now()-lastPull<30000)return Promise.resolve();
  pulling=(async()=>{syncSt='busy';renderSync();
   try{const rows=await rpc('brain_pull',{p_code:S.sync.code})||[];const remote={};
-   rows.forEach(row=>{if(row.k==='settings'){const x=row.data||{};if(x.set)S.set=Object.assign(S.set,x.set);if((x.wcT||0)>(S.wcT||0)){S.wc=x.wc||{};S.wcT=x.wcT}else if((S.wcT||0)>(x.wcT||0))pushQ.add('settings');return}remote[row.k]=((row.data&&row.data.r)||[]).length+((row.data&&row.data.w)||[]).length;mergeDoc(Object.assign({},row.data,{k:row.k}))});
+   rows.forEach(row=>{if(row.k==='settings'){const x=row.data||{};if(x.set)S.set=Object.assign(S.set,x.set);if(mergeWC(x.wc||{}))pushQ.add('settings');return}remote[row.k]=((row.data&&row.data.r)||[]).length+((row.data&&row.data.w)||[]).length;if(mergeDoc(Object.assign({},row.data,{k:row.k})))pushQ.add(row.k)});
    Object.keys(S.days).forEach(k=>{const d=S.days[k],n=d.r.length+(d.w||[]).length;if(n&&(remote[k]==null||remote[k]<n))pushQ.add(k)});
    if(!rows.some(r=>r.k==='settings'))pushQ.add('settings');
    lastPull=Date.now();S.sync.last=lastPull;syncSt='ok';markSeenSilently();saveLocal();renderAll();if(pushQ.size)await flushPush()}
@@ -273,18 +278,18 @@ function ensurePlan(D){
  const others=okG.filter(g=>g.id!=='idea'&&g.id!==weak.id).sort(()=>r()-.5);const used=new Set([weak.dom]);
  for(const g of others){if(pick.length>=planSize()-1)break;if(!used.has(g.dom)){pick.push(g.id);used.add(g.dom)}}
  for(const g of others){if(pick.length>=planSize()-1)break;if(!pick.includes(g.id))pick.push(g.id)}
-  if(hidden('idea')){for(const g of others){if(pick.length>=planSize())break;if(!pick.includes(g.id))pick.push(g.id)}d.plan=pick}else d.plan=[...pick,'idea'];saveLocal();pushDay(k);return d.plan;
+  if(hidden('idea')){for(const g of others){if(pick.length>=planSize())break;if(!pick.includes(g.id))pick.push(g.id)}d.plan=pick}else d.plan=[...pick,'idea'];d.pm={c:Date.now(),e:0};saveLocal();pushDay(k);return d.plan;
 }
 const CHN=4;
 const chList=()=>{const c=(S.days[today()]||{}).ch;return !c?[]:Array.isArray(c)?c:[c]};
 function ensureCh(D){const k=today(),d=day(k);let L=chList();if(L.length>=CHN)return L;
  const plan=d.plan||[],r=mul(hash(k+'ch'+L.length)),pool=G.filter(g=>g.max>1&&!plan.includes(g.id)&&!hidden(g.id)&&!L.some(c=>c.g===g.id));
  while(L.length<CHN&&pool.length){const g=pool.splice(Math.floor(r()*pool.length),1)[0],base=lvOf(g.id,D.rs);L.push({g:g.id,lv:Math.min(g.max,base+2),base})}
- d.ch=L;saveLocal();pushDay(k);return L}
+ d.cm={c:(d.cm&&d.cm.c)||Date.now(),e:d.ch?Date.now():0};d.ch=L;saveLocal();pushDay(k);return L}
 function skipGame(id){const k=today(),d=day(k),D=derive();if(!d.plan||!d.plan.includes(id))return null;const g0=GM[id];
  const cand=G.filter(g=>!hidden(g.id)&&g.id!=='idea'&&!d.plan.includes(g.id)&&!doneToday(g.id));if(!cand.length)return null;
  const same=cand.filter(g=>g.dom===g0.dom),nx=(same.length?same:cand)[Math.floor(Math.random()*(same.length?same:cand).length)];
- d.plan=d.plan.map(x=>x===id?nx.id:x);saveLocal();pushDay(k);return nx}
+ d.plan=d.plan.map(x=>x===id?nx.id:x);d.pm={c:(d.pm&&d.pm.c)||Date.now(),e:Date.now()};saveLocal();pushDay(k);return nx}
 function setHidden(id,on){const h=new Set(S.set.hide||[]);on?h.add(id):h.delete(id);S.set.hide=[...h];saveLocal();pushSet()}
 /* 思考工坊每日两项 */
 const wDoneToday=id=>(S.days[today()]?.w||[]).some(w=>w.m===id);
@@ -296,10 +301,10 @@ function ensureWPlan(D){const k=today(),d=day(k);if(d.wp&&d.wp.length>=WN)return
  const wp=(d.wp||[]).filter(id=>WM[id]);
  if(!wp.length)wp.push(ok.filter(id=>WM[id].dims.includes(weakDim)).sort((a,b)=>lastW(a)-lastW(b))[0]||ok[0]);
  while(wp.length<Math.min(WN,ok.length)){const used=new Set(wp.map(x=>WM[x].b));const left=ok.filter(id=>!wp.includes(id)).sort((a,b)=>((used.has(WM[a].b)?1:0)-(used.has(WM[b].b)?1:0))||(lastW(a)-lastW(b))||(r()-.5));if(!left.length)break;wp.push(left[0])}
- d.wp=wp;saveLocal();pushDay(k);return d.wp}
+ d.wm={c:(d.wm&&d.wm.c)||Date.now(),e:d.wp&&d.wp.length?Date.now():0};d.wp=wp;saveLocal();pushDay(k);return d.wp}
 function skipWork(id){const k=today(),d=day(k);if(!d.wp||!d.wp.includes(id))return null;
  const cand=Object.keys(WM).filter(x=>!hidden('w:'+x)&&!d.wp.includes(x)&&!wDoneToday(x));if(!cand.length)return null;const nx=cand[Math.floor(Math.random()*cand.length)];
- d.wp=d.wp.map(x=>x===id?nx:x);saveLocal();pushDay(k);return nx}
+ d.wp=d.wp.map(x=>x===id?nx:x);d.wm={c:(d.wm&&d.wm.c)||Date.now(),e:Date.now()};saveLocal();pushDay(k);return nx}
 const chDone=g=>(S.days[today()]?.r||[]).find(r=>r.ch&&r.g===g);
 const doneToday=id=>(S.days[today()]?.r||[]).some(r=>r.g===id);
 
@@ -569,7 +574,7 @@ function workSheet(id){
   <button class="big" id="sh-go" style="background:${m.c}">开始</button>
   <div class="duo3">${inPlan?'<button class="big ghost" id="sh-skip">跳过 · 记 0 分</button>':''}<button class="big ghost" id="sh-hide">${h?'恢复出现':'不再出现'}</button></div>`);
  $('sh-go').onclick=()=>{closeSheet();startWork(id,inPlan)};
- if($('sh-skip'))$('sh-skip').onclick=()=>{const k=today(),d=day(k),dims={};WM[id].dims.forEach(x=>dims[x]=0);(d.w=d.w||[]).push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),t:Date.now(),m:id,q:WM[id].n,a:'（跳过）',sc:0,dims,sk:1,d:0,fb:{good:'',fix:'',better:'',follow:'',x:''}});if(S.wc){delete S.wc[id];S.wcT=Date.now();cloudPush('settings')}saveLocal();pushDay(k);closeSheet();renderAll();toast('已跳过，这题记 0 分')};
+ if($('sh-skip'))$('sh-skip').onclick=()=>{const k=today(),d=day(k),dims={};WM[id].dims.forEach(x=>dims[x]=0);(d.w=d.w||[]).push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),t:Date.now(),m:id,q:WM[id].n,a:'（跳过）',sc:0,dims,sk:1,d:0,fb:{good:'',fix:'',better:'',follow:'',x:''}});(S.wc=S.wc||{})[id]={_del:1,_t:Date.now()};cloudPush('settings');saveLocal();pushDay(k);closeSheet();renderAll();toast('已跳过，这题记 0 分')};
  $('sh-hide').onclick=()=>{setHidden('w:'+id,!h);if(!h){const d=S.days[today()];if(d&&d.wp&&d.wp.includes(id)&&!wDoneToday(id))skipWork(id)}closeSheet();renderAll();toast(h?'已恢复，会重新出现在每日计划里':'已隐藏，不会再排进每日计划。可在设置里恢复')};
 }
 let NEWS=null;
@@ -586,7 +591,7 @@ function startWork(id,plan){
  const body=$('ov-body');body.classList.add('wkb');
  const api={body,toast,sfx,confetti:()=>confetti(140),cleanup:f=>T.fn.push(f),dirty:()=>{if(RUN)RUN.phase='play'},
   ai:aiCall,news:getNews,close:closeOv,start:(nid,pl)=>startWork(nid,pl),
-  mem:()=>{S.wc=S.wc||{};return S.wc[id]||(S.wc[id]={})},memSave:o=>{(S.wc=S.wc||{})[id]=o;S.wcT=Date.now();saveLocal();cloudPush('settings')},memClear:()=>{if(S.wc)delete S.wc[id];S.wcT=Date.now();saveLocal();cloudPush('settings')},
+  mem:()=>{S.wc=S.wc||{};let o=S.wc[id];if(!o||o._del)o=S.wc[id]={};return o},memSave:o=>{o._t=Date.now();(S.wc=S.wc||{})[id]=o;saveLocal();cloudPush('settings')},memClear:()=>{(S.wc=S.wc||{})[id]={_del:1,_t:Date.now()};saveLocal();cloudPush('settings')},
   save:rec=>{const k=today(),before=derive(),u0=new Set(S.seen||[]);rec.id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);rec.t=Date.now();
    const d=day(k);(d.w=d.w||[]).push(rec);saveLocal();pushDay(k);
    const D=derive(),u1=unlocked(D),newA=ACHL.filter(a=>u1.has(a.id)&&!u0.has(a.id));S.seen=[...new Set([...(S.seen||[]),...u1])];saveLocal();if(RUN)RUN.phase='res';
@@ -594,7 +599,9 @@ function startWork(id,plan){
    if(D.lv.L>before.lv.L)setTimeout(()=>toast(`升级到 Lv ${D.lv.L} · ${titleOf(D.lv.L)}`),1200);
    return{gain:D.xp-before.xp,L:D.lv.L,lvUp:D.lv.L>before.lv.L,newA,next:nxId?WM[nxId]:null}},
   followUp:(rid,a,r)=>{for(const d of Object.values(S.days)){const w=(d.w||[]).find(x=>x.id===rid);if(w){if(!w.fu){w.fu={a:a.slice(0,3000),r:r.slice(0,1500)};saveLocal();pushDay(d.k);return 10}return 0}}return 0}};
- W.run(id,api);
+ if(cloudOK()){body.innerHTML='<div class="wk-load"><div class="dots"><i></i><i></i><i></i></div><p>正在同步你在其他设备上的进度…</p></div>';const r0=RUN;
+  Promise.race([cloudPull(true),new Promise(r=>setTimeout(r,3500))]).then(()=>{if(RUN===r0&&!$('ov').hidden)W.run(id,api)})}
+ else W.run(id,api);
 }
 
 /* ========== 事件 ========== */
@@ -619,7 +626,6 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 addEventListener('online',()=>cloudPull(true));
 if($('cloud-tip'))$('cloud-tip').querySelector('button').onclick=settingsSheet;
 
-renderAll();
+if(cloudOK()){Promise.race([cloudPull(true),new Promise(r=>setTimeout(r,3000))]).then(renderAll)}else renderAll();
 initCloud();
-cloudPull(true);
 })();
